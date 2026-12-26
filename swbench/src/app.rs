@@ -37,12 +37,14 @@ const REPLACED: [AppIdentity; 3] = [
     AppIdentity {
         name: "WBench",
         slug: "wbench",
+        version: env!("CARGO_PKG_VERSION"),
         replaces: &[],
     },
     AppIdentity::SENSOR_WORKBENCH,
     AppIdentity {
         name: "ODK Workbench",
         slug: "odk-workbench",
+        version: env!("CARGO_PKG_VERSION"),
         replaces: &[],
     },
 ];
@@ -51,6 +53,7 @@ const REPLACED: [AppIdentity; 3] = [
 pub const IDENTITY: AppIdentity = AppIdentity {
     name: "SWBench",
     slug: "swbench",
+    version: env!("CARGO_PKG_VERSION"),
     replaces: &REPLACED,
 };
 

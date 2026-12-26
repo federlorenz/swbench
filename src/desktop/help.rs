@@ -775,4 +775,16 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn the_readme_lists_every_guide() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
+        for entry in std::fs::read_dir(root.join("help")).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if name.ends_with(".md") {
+                assert!(readme.contains(&format!("(help/{name})")), "{name}");
+            }
+        }
+    }
 }

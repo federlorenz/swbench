@@ -470,10 +470,9 @@ fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
-        .user_agent(concat!(
-            "swbench/",
-            env!("CARGO_PKG_VERSION"),
-            " (+https://github.com/federlorenz/swbench)"
+        .user_agent(format!(
+            "swbench/{} (+https://github.com/federlorenz/swbench)",
+            crate::app().version
         ))
         .build()
         .new_agent()

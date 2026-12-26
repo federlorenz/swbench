@@ -174,7 +174,7 @@ pub fn fetch(
     let agent = ureq::Agent::config_builder()
         .user_agent(format!(
             "SWBench/{} (+https://github.com/federlorenz/swbench)",
-            env!("CARGO_PKG_VERSION")
+            crate::app().version
         ))
         .timeout_global(Some(Duration::from_secs(30)))
         .build()

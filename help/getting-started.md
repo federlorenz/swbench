@@ -4,9 +4,10 @@ SWBench is for field data: sensor logfiles, CSV and Excel files, and ODK forms. 
 
 ## How the app is laid out
 
-- **The menu bar**: **Dataset** (**New dataset**, open, save, merge, metadata import and export), **Tools** (**Export table…**, **Dataset tools…** and **Analysis assistant…**), **Settings** and **Help**. An **ODK** menu joins them once you use ODK.
-- **Tabs** under the menu bar: **Sources**, **Info** with the dataset's notes (**New → Info View**), **Help** while these pages are open, one tab for each view or combined figure you open, and **Scan report** after a scan. Double-click a tab to rename it, right-click it for **Duplicate tab**, **Save tab** and **Combine with…**, and close it with its **×**.
-- **The left sidebar** of a view shapes its table, in groups: **Columns** (choose, add, map, calculate and cast columns), **Over time and other tables** (values over time, joined tables and matched readings), **Rows** (aggregation, filters, sorting), **Look** (highlights and the view's info text) and **Steps** (an assistant's steps and **History**). Its icons at the top make, load and save views, undo and redo, export the table as CSV, and switch between table and plot.
+- **The menu bar**: **Project** (datasets kept and opened together), **Dataset** (**New dataset**, open, save, merge, metadata import and export), **Tools** (**Export table…**, **Dataset tools…** and **Analysis assistant…**), **Settings** and **Help**. An **ODK** menu joins them once you use ODK.
+- **The row of datasets**, under the menu bar while a project or several datasets are open: click one to work on it. In a project with links it also has the **Links off** switch.
+- **Tabs** below: **Sources**, **Info** with the dataset's notes (**New → Info View**), **Help** while these pages are open, one tab for each view or combined figure you open, and **Scan report** after a scan. Double-click a tab to rename it, right-click it for **Duplicate tab**, **Save tab** and **Combine with…**, and close it with its **×**.
+- **The left sidebar** of a view shapes its table, in groups: **Columns** (choose, add, map, calculate and cast columns), **Over time and other tables** (values over time, joined tables, linked datasets and matched readings), **Rows** (aggregation, filters, sorting), **Look** (highlights and the view's info text) and **Steps** (an assistant's steps and **History**). Its icons at the top make, load and save views, undo and redo, export the table as CSV, and switch between table and plot.
 - **The middle** shows the table or its plot. The display icon beside **Undo** and **Redo** switches between them.
 - **The right sidebar** sets up the plot, in sections from **General** to **Style**. It is there while the table is shown too, so you can set up a plot and then press **Show plot**. Only views and combined figures have one; other tabs use the room.
 - **Sections** open with a click on their header, which closes the others; **Ctrl-click** (**Cmd-click** on a Mac) opens or closes one and leaves the rest open. A header says what the section holds, such as **Filters · 2**, **General · Line** or **Columns · 12 of 40**. A dot on a plot or figure section means its changes aren't applied yet; a bar at the bottom of the sidebar lists those sections, opens one to apply it, or **Discard**s their changes.
@@ -18,7 +19,7 @@ SWBench is for field data: sensor logfiles, CSV and Excel files, and ODK forms. 
 1. **Scan** a folder of logfiles: **Dataset → New dataset → Scan folder**. Folder names become metadata tags, such as site and room. See **Scanning files**. Or import one CSV or Excel file: **Dataset → New dataset → Import CSV or Excel…**; see **Importing a CSV or Excel file**. For an ODK Central server or export, see **ODK forms and entities**.
 2. **Check the sources** on the **Sources** tab: one row per source, with its time range, length and metadata, which you can edit. See **Sources and metadata**.
 3. **Explore the readings** in a view: **New → Full View** or **Simplified View**. Filter, sort, highlight and calculate new columns. See **Tables**, **Calculated columns** and **Values over time**.
-4. **Bring in other data** if you need it: a table of households or sites with **Join table**, or another monitor's readings at the same times with **Match readings**. See **Joining and matching data**.
+4. **Bring in other data** if you need it: a table of households or sites with **Join table**, columns of another dataset with **Link dataset**, or another monitor's readings at the same times with **Match readings**. See **Joining and matching data**. To work with several datasets together, such as a trial's readings and its survey, keep them in a project: see **Projects**.
 5. **Summarise**: hourly means, daily maxima, per-household or per-event statistics. See **Aggregation**.
 6. **Plot** the view: switch it from **Table** to **Plot** and choose a plot type under **General**. See **Plots**, **Plot types**, **Maps**, and **Panels and combined figures**.
 7. **Save** the dataset with **Dataset → Save dataset**, and export tables and figures. Views you save go with it. See **Exports and saving**.
@@ -47,7 +48,12 @@ Every change to a view, from a filter to a plot's legend, is a **step**. Nothing
 
 ## Your data stays on your computer
 
-The app works offline: readings, metadata and views stay in your files. The only time it goes online is when you ask it to fetch a street map for a map plot (see **Maps**).
+The app works offline: readings, metadata and views stay in your files. It goes online only when you ask it to:
+
+- **ODK Central**: it signs in to the server you name, downloads forms and entities, and sends changes only once you tick **Allow changes** and confirm them. See **ODK forms and entities**.
+- **A street map** for a map plot: the tile server is sent the edges of the area, not your readings. See **Maps**.
+- **An assistant** on a server you choose, or Anthropic's API: it is sent a description of the view with its column names and metadata values, not your readings. See **Asking an assistant for steps**.
+- **A model** to run on this computer: it is downloaded once, and then works offline.
 
 ## More detail
 
@@ -59,5 +65,5 @@ Opening, scanning or importing makes a dataset beside those already open. While 
 
 - **Scan folder** and **Import CSV or Excel…** ask whether the sources go into a new dataset or the one shown.
 - You can switch once a scan, save or other work in progress has finished.
-- To open the same datasets together again, keep them in a project: see **Projects**.
-- To use one dataset's columns beside another's, see **Linking another dataset** under **Joining and matching data**.
+- To open the same datasets together again, keep them in a project. Once you say how they match, **Links on** lets a filter on one reach the others, and plots and tables take columns from any of them. See **Projects**.
+- To use one dataset's columns beside another's without a project, see **Linking another dataset** under **Joining and matching data**.

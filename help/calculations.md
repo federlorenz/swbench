@@ -6,7 +6,7 @@
 
 As you type, the line under the expression says whether it can be worked out on this view and what it gives, such as **✔ Valid · gives durations** or **gives text**, or what is wrong, such as an unknown column. **Calculate column** waits for a valid expression.
 
-**Insert column** lists the view's columns and puts the one you pick where the cursor was, quoted as the expression needs it: `elapsed` as it is, `col('particle-monitor_PM2.5')` with `col()`.
+**Insert column** lists the view's columns and puts the one you pick where the cursor was, quoted as the expression needs it: `elapsed` as it is, `col('particle-monitor_PM2.5')` with `col()`. In a project with **Links on**, the **Dataset** box makes it list another dataset's columns: see **Projects**.
 
 **Preview** works out the first ten values without adding the column, beside the view's first datetime column (or its first column) to place them, and counts the missing values among all the rows, such as **540 of the 960 rows are missing.** A count you did not expect usually means a column that is blank for some sensors, or a division by zero. The preview goes away when you change the expression or the table.
 
