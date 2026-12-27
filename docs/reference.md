@@ -1890,8 +1890,9 @@ macOS and Windows, reported only) and builds the installers on Ubuntu 22.04
 (so the Linux builds run on that and newer), macOS (one universal app for
 Apple silicon and Intel) and Windows, then makes a draft release with them
 to check and publish. Running the workflow by hand builds them as
-downloadable artifacts without a release. Set the version in `Cargo.toml`
-to match the tag first.
+downloadable artifacts without a release. Set the version in
+`swbench/Cargo.toml` to match the tag first: it names the installers and is
+shown under **Help → About SWBench**.
 
 Signing:
 
@@ -2032,7 +2033,7 @@ dependencies: datasets, imports, queries and plot rendering only.
 ### Apps built on the workbench
 
 `desktop::launch_app(App { … })` opens the same windows as another app.
-`App` has its `identity` (`AppIdentity { name, slug, replaces }`), the window icon
+`App` has its `identity` (`AppIdentity { name, slug, version, replaces }`), the window icon
 (`icon_png`), the About dialog's `tagline`, the `welcome` line shown when
 nothing is open, and an optional `extension`. The identity names the app
 everywhere it shows, and the per-user folders and environment variables:

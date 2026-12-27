@@ -8,6 +8,8 @@ Three sections of a view's left sidebar bring in data from elsewhere, beside eac
 
 Use **Join table** for a small table of facts that hold for a whole key, **Link dataset** for data that has a dataset of its own, and **Match readings** for values that change over time within this dataset.
 
+> For datasets you use together often, a project is quicker. Say once how they match, turn **Links on**, and filters pass between them, while plots, aggregations and other sections offer the columns of all. See **Projects**. **Link dataset** remains for a rule of its own, such as the nearest or the last match.
+
 ## Joining a table
 
 1. Type the file's path or press **Browse…**, then **Load**.

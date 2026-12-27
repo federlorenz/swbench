@@ -2,6 +2,20 @@
 
 What **Link dataset** can do, by example. How to fill in its form is under **Joining and matching data**.
 
+## The quick way, in a project
+
+Many of these need no **Link dataset** step. Put the datasets in a project, link them once on its map, and turn **Links on** (see **Projects**):
+
+| To | Do |
+|---|---|
+| Plot PM2.5 by each household's stove | In the readings' plot, choose a **Box** plot with PM2.5 on Y. Set **Dataset** to the survey, and choose `stove` for X |
+| Get each village's mean PM2.5 | In a view of the villages, open **Columns**, set **Dataset** to the readings, tick `pm` and choose **Mean** |
+| See only the readings of wood-burning homes | Under **Filters**, set **Dataset** to the survey, choose `stove` and wood, and press **Filter all datasets** |
+
+The rest of this page is for rules that need more, such as the nearest visit, the last calibration or a formula.
+
+## The three choices
+
 Every link comes down to three choices:
 
 1. **Which rows you start from**: those of the view you are in. They all stay, and those without a match get blanks.

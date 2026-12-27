@@ -2,7 +2,7 @@
 
 A desktop app for turning field data into tables, plots and figures: sensor logfiles, CSV and Excel files, and forms from ODK Central.
 
-Point it at a folder of logfiles from your loggers, or sign in to your ODK server. It imports the data into a fast local cache, and keeps your metadata, tables, plots and figures together in one dataset file that opens on any computer.
+Point it at a folder of logfiles from your loggers, or sign in to your ODK server. It imports the data into a fast local cache, and keeps your metadata, tables, plots and figures together in one dataset file that opens on any computer. Link several datasets, such as a trial's readings, visits and households, and work on them as one.
 
 > SWBench takes the place of **Sensor Workbench** and **ODK Workbench**, which it combines. It opens their datasets as they are, starts with their settings, and uses the media and models they kept.
 
@@ -27,6 +27,14 @@ Point it at a folder of logfiles from your loggers, or sign in to your ODK serve
 - **Join a table** (such as households with their stove type, or sites with their coordinates) on a key column, **link another dataset** by any columns you choose, such as household and the nearest date, and **match readings** from other monitors at about the same time, such as an outdoor monitor beside each indoor one.
 - **Aggregate** by group and time window, calendar part or **event** (each time a reading rises above a level), with means, quantiles, confidence intervals, completeness, and time-weighted means and time above a threshold.
 
+**Work on several datasets as one**
+
+- **Projects** keep the datasets you use together, such as a trial's sensor readings, visits and households, and open and close them as one.
+- **A map of links**: click two datasets to say how they match, by any columns or a formula. Each line shows whether rows match one to one, many to one or many to many.
+- **Links on**: filter one dataset, and those linked to it are filtered too. Choose a district among the villages, and the households, visits and readings follow.
+- **Columns from any dataset** in plots, aggregations, calculations and sorting, such as PM2.5 by each household's stove, or each village's mean over all its monitors. Where a row matches several, the app asks what to make of them.
+- **Views of the project** put several datasets together, and say when one of them has changed since you last checked.
+
 **Plot and map**
 
 - **Line, scatter, box, bar, histogram, heatmap, paired and event plots**, with grouping, panels, reference lines and fully styleable text, colours and markers. Scatter plots fit lines and report bias, MAE and RMSE, with a Bland–Altman view; box plots can be violins; histograms can be exceedance curves or cumulative distributions.
@@ -40,7 +48,7 @@ Point it at a folder of logfiles from your loggers, or sign in to your ODK serve
 - **Steps from an assistant:** ask a language model for a view's steps (the app downloads and runs suggested models on your computer, or asks a server you run or Anthropic's API), or copy a prompt into any chat assistant and paste its reply; the app checks the steps it proposes before applying them.
 - **Export** tables as CSV or Parquet (with typed columns, for Python and R), and plots and figures as PNG or SVG. The command line redraws a paper's tables and figures from the dataset.
 - **Handles time zones properly**: each source keeps its own clock, and tables show source-local time or UTC.
-- **Works offline.** Your data stays in your files; the app goes online only when you ask it to, such as for a street map or an ODK server.
+- **Works offline.** Your data stays in your files; the app goes online only when you ask it to, such as for a street map, an ODK server or an assistant.
 - **Built-in help and a demo dataset**, with an example of every plot type.
 
 ## Download
@@ -61,6 +69,7 @@ Installers for Windows, macOS and Linux are on the [Releases page](https://githu
 4. Use the **+** icon in the left sidebar to open a **Full** or **Simplified** view of the readings, then shape the table.
 5. Set up a plot in the right sidebar and press **Show plot**.
 6. Save your work with **Dataset → Save dataset**.
+7. To use several datasets together, choose **Project → New project…**, add them, and link them on the project's map.
 
 **Help → Help…** opens the guides in the app.
 
@@ -68,6 +77,7 @@ Installers for Windows, macOS and Linux are on the [Releases page](https://githu
 
 - **In the app:** **Help → Help…** has guides with figures and buttons that open examples in the demo. The same guides are in [`help/`](help):
   - [Getting started](help/getting-started.md)
+  - [Projects](help/projects.md)
   - [Scanning files](help/scanning.md)
   - [Importing a CSV or Excel file](help/importing.md)
   - [ODK forms and entities](help/odk.md)
@@ -149,9 +159,9 @@ See the [reference](docs/reference.md#command-line) for all commands.
 
 ### Releasing
 
-1. Change `version` in `swbench/Cargo.toml`, run `cargo build` so `Cargo.lock` follows, and commit both files.
+1. Change `version` in `swbench/Cargo.toml`, run `cargo build` so `Cargo.lock` follows, and commit both files. The installers' names and **Help → About SWBench** take the version from there, not from the tag.
 2. Wait for CI on `main` to pass.
-3. Create a release with a new tag such as `v0.2.0` on `main`. The [release workflow](.github/workflows/release.yml) builds the installers and attaches them.
+3. Create a release on `main` with a new tag of the same version, such as `v1.0.2`. The [release workflow](.github/workflows/release.yml) builds the installers and attaches them.
 
 ### Packaging
 

@@ -6,6 +6,7 @@
 - **Save view as…** keeps a view's steps in the dataset, under a name; **Save tab** keeps it under its tab name. Save the dataset to keep them on disk.
 - **Dataset → Merge datasets…** joins saved datasets into one, such as two field campaigns. A metadata column's type applies to the whole result.
 - **Dataset → Close dataset** closes the one shown.
+- A project writes each change to its links, filters and list of datasets as you make it, but not its datasets, which you save as any other. To send a project, see **Sharing a project** under **Projects**.
 
 The app asks before closing a dataset with unsaved changes. Quitting asks about each open dataset that has some.
 
@@ -20,6 +21,8 @@ The **Export table as CSV or Parquet…** icon at the top of the left sidebar as
 **Parquet** keeps each column's type, so Python and R read it without parsing: numbers, whole numbers, text, true/false, datetimes (milliseconds, on the table's clock, without a time zone) and durations (milliseconds). It is also much smaller and faster to read than CSV for large tables. Read it with `pandas.read_parquet("table.parquet")`, `polars.read_parquet(…)` or R's `arrow::read_parquet(…)`.
 
 To analyse further in R or Python, export the aggregated view rather than every reading, or use Parquet when you need them all.
+
+> In a project with **Links on**, a view's table, plot and figures are exported with only the rows its shared filters keep, and nothing in the file says so. Turn to **Links off** first to export them all.
 
 ## Exporting plots and figures
 

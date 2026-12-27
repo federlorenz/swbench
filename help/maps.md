@@ -85,7 +85,7 @@ The image is kept in the view, at most 4096 pixels a side, so a saved view draws
 
 Show the map first: the area it shows is what is fetched. To fetch a wider area, widen the map first, with axis limits or **Fit map to it** on an overlay.
 
-> Fetching sends the map's edges, not your readings, to the tile server, which tells it roughly where your readings were taken: check this suits your study's data protection before fetching for household locations. It is the only time the app goes online. Once fetched, the map is kept in the view and works offline.
+> Fetching sends the map's edges, not your readings, to the tile server, which tells it roughly where your readings were taken: check this suits your study's data protection before fetching for household locations. Once fetched, the map is kept in the view and works offline.
 
 ## Trying it
 

@@ -2,7 +2,7 @@
 
 **Values over time** in a table's left sidebar adds a column worked out at each row from the rows around it in time: a running mean, the change since the previous reading, a cumulative total, and so on. Use it to smooth noisy readings, to find averages over a regulatory period such as 8 hours, to see how fast a value is changing, or to add up a dose.
 
-Choose what to work out, the column it reads, the datetime column that puts rows in time order (**Datetime** by default), and for most, a length of time. Then press **Add column**.
+Choose what to work out, the column it reads, the datetime column that puts rows in time order (**Datetime** by default), and for most, a length of time. Then press **Add column**. In a project with **Links on**, the column can be another dataset's: see **Projects**.
 
 ## Each source is a timeline
 

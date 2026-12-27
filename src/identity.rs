@@ -20,6 +20,8 @@ pub struct AppIdentity {
     /// underscores it prefixes the environment variables, as in
     /// `SENSOR_WORKBENCH_DATA`.
     pub slug: &'static str,
+    /// Its version, as in `1.0.2`.
+    pub version: &'static str,
     /// The apps it takes the place of, the main one first: it starts with
     /// their settings and uses what they kept.
     pub replaces: &'static [AppIdentity],
@@ -29,6 +31,7 @@ impl AppIdentity {
     pub const SENSOR_WORKBENCH: Self = Self {
         name: "Sensor Workbench",
         slug: "sensor-workbench",
+        version: env!("CARGO_PKG_VERSION"),
         replaces: &[],
     };
 
@@ -192,6 +195,7 @@ mod tests {
         let odk = AppIdentity {
             name: "ODK Workbench",
             slug: "odk-workbench",
+            version: "0.1.0",
             replaces: &[],
         };
         assert!(odk.validate().is_ok());
@@ -220,6 +224,7 @@ mod tests {
         let odk = AppIdentity {
             name: "ODK Workbench",
             slug: "odk-workbench",
+            version: "0.1.0",
             replaces: &[],
         };
         let folder = tempfile::tempdir().unwrap();
@@ -272,6 +277,7 @@ mod tests {
         let other = AppIdentity {
             name: "Other",
             slug: "other",
+            version: "0.1.0",
             replaces: &[],
         };
         assert!(set_app(other).is_err());

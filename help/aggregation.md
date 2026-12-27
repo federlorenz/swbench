@@ -12,6 +12,8 @@ The **Aggregate** section of a view summarises its readings: one row for each gr
 - **Screen incomplete windows** with a **Minimum completeness**: leave out windows, such as a monitor's hours, with too few of their expected readings.
 - **Confidence level**: for `ci`, from 50% to 99% (95% by default).
 
+In a project with **Links on**, the section starts with a **Dataset** box, to group by or summarise another dataset's columns, such as readings by each household's stove. See **Columns of other datasets** under **Projects**.
+
 Press **Apply aggregation**. The result is a table like any other: the steps after it can filter, sort, calculate and plot it, and reuse its result instead of aggregating again.
 
 ![Hourly mean PM2.5 at each demo site, with their 95% confidence intervals as bands.](hourly-means.png)

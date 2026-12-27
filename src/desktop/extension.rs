@@ -27,7 +27,12 @@
 //! }
 //!
 //! let app = App {
-//!     identity: AppIdentity { name: "ODK Workbench", slug: "odk-workbench", replaces: &[] },
+//!     identity: AppIdentity {
+//!         name: "ODK Workbench",
+//!         slug: "odk-workbench",
+//!         version: "0.1.0",
+//!         replaces: &[],
+//!     },
 //!     tagline: "Forms and submissions from ODK Central.",
 //!     welcome: "Connect to a server, or open a saved dataset.",
 //!     extension: Some(Box::new(Server)),

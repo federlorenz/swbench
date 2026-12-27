@@ -619,11 +619,12 @@ impl Desktop {
         }
     }
 
-    /// About the app: its name and tagline.
+    /// About the app: its name, version and tagline.
     pub(super) fn about_dialog(&mut self, ctx: &egui::Context) {
         if self.show_about {
             let modal = egui::Modal::new(egui::Id::new("about")).show(ctx, |ui| {
                 ui.heading(crate::app().name);
+                ui.label(format!("Version {}", crate::app().version));
                 ui.label(self.words.tagline);
                 ui.button("Close").clicked()
             });

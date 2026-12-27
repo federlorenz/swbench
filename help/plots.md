@@ -16,6 +16,8 @@ Lists of columns, here and in the table's sections, start with a search field: t
 
 [[demo: Help: PM2.5 by site]]
 
+> In a project with **Links on**, **General** and **Grouping** start with a **Dataset** box: choose another dataset there to use its columns, such as readings on the Y axis and each household's stove on the X axis. See **Columns of other datasets** under **Projects**.
+
 ## The sections
 
 - **General**: plot type and axes. See **Plot types** for what each type takes, and **Maps** for maps.
