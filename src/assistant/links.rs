@@ -2,7 +2,10 @@
 //! datasets a view's rows match and what columns they have, and asks for
 //! some of the columns by the link's name. The rule for matching stays the
 //! project's; an assistant neither makes one nor names a file.
-use super::kind_name;
+use super::{
+    kind_name,
+    sharing::{SharedChange, Sharing, SharingOffer},
+};
 use crate::{
     dataset::FieldKind,
     linked::{
@@ -34,6 +37,8 @@ pub struct Offers {
     pub further: Vec<Further>,
     /// Those that can't be used yet, and why, for the assistant to say.
     pub unsettled: Vec<(String, String)>,
+    /// The project's shared filters, if it has links.
+    pub sharing: Option<SharingOffer>,
 }
 
 /// A dataset linked through others, and the way there.
@@ -65,6 +70,7 @@ pub struct AssistantLinks {
     links: Vec<AssistantLink>,
     /// The datasets that can't be used yet, and why.
     unsettled: Vec<(String, String)>,
+    sharing: Option<Sharing>,
     /// Whether an assistant may propose what to do with a row that matches
     /// several where the link leaves it open. Only where the user sees its
     /// steps before they are applied, as the choice is theirs.
@@ -158,41 +164,57 @@ impl AssistantLinks {
         Self {
             links,
             unsettled,
+            sharing: (offers.sharing.as_ref()).map(|offer| Sharing::read(offer, proposes_several)),
             proposes_several,
         }
     }
 
+    /// Whether there are no links to use.
     pub fn is_empty(&self) -> bool {
         self.links.is_empty()
     }
 
-    /// Add the step that uses a link to a reply's format, if there are any.
+    /// Add the steps that the project makes possible to a reply's format.
     pub(super) fn add_to_format(&self, format: &mut serde_json::Value) {
-        if self.is_empty() {
-            return;
+        if !self.is_empty() {
+            super::add_operation::<UseLink>(format, OPERATION);
         }
-        let mut step =
-            serde_json::to_value(schemars::schema_for!(UseLink)).expect("a schema serialises");
-        let Some(object) = step.as_object_mut() else {
-            return;
+        if let Some(sharing) = &self.sharing {
+            sharing.add_to_format(format);
+        }
+    }
+
+    /// The shared filters, for the prompt; `table` has the table's columns.
+    pub(super) fn sharing_section(
+        &self,
+        table: &[String],
+        mentions: impl Fn(&[String]) -> BTreeSet<String>,
+    ) -> String {
+        let whole = self.links.iter().filter(|link| link.rule.view.is_none());
+        let described: Vec<_> = whole.map(|link| link.to.as_str()).collect();
+        self.sharing.as_ref().map_or(String::new(), |sharing| {
+            sharing.section(&described, table, mentions)
+        })
+    }
+
+    /// A change to the shared filters that a reply proposes, or None if the
+    /// step is something else.
+    pub(super) fn change(&self, given: &serde_json::Value) -> Option<Result<SharedChange>> {
+        match &self.sharing {
+            Some(sharing) => sharing.change(given),
+            None => None,
+        }
+    }
+
+    /// How many rows each new shared filter keeps of its own dataset, in
+    /// words, or why one can't be used: it does not fit, or keeps none.
+    /// Reads the data, so not for the thread that draws.
+    pub fn count_shared(&self, changes: &[SharedChange]) -> Result<Vec<Option<String>>> {
+        let count = |change| match &self.sharing {
+            Some(sharing) => sharing.count(change),
+            None => Ok(None),
         };
-        object.remove("$schema");
-        object.remove("title");
-        if let Some(serde_json::Value::Object(own)) = object.remove("$defs") {
-            if let Some(definitions) = format["$defs"].as_object_mut() {
-                definitions.extend(own);
-            }
-        }
-        step["properties"]["operation"] = serde_json::json!({"type": "string", "const": OPERATION});
-        if let Some(required) = step["required"].as_array_mut() {
-            required.insert(0, "operation".into());
-        }
-        if let Some(steps) = format
-            .pointer_mut("/$defs/TableEdit/oneOf")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            steps.push(step);
-        }
+        changes.iter().map(count).collect()
     }
 
     /// The other datasets and their columns, for the prompt. Those with many

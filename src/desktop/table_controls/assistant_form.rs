@@ -6,8 +6,10 @@ use crate::{
         self,
         connection::{ask_for_steps, correction, Attempt, Connection},
         links::{several_in_words, AssistantLinks, Offers},
+        sharing::SharedChange,
         Checked, PromptStyle, Reply, StepStatus,
     },
+    desktop::link_rule::Task,
     model::Revision,
     table_view::{TableEdit, TableHistory},
 };
@@ -27,6 +29,8 @@ pub(super) struct AssistantForm {
     /// The steps checked against a view's history, at the position they
     /// were checked at, so they are checked again when the view changes.
     checked: Option<(HistoryPosition, Checked)>,
+    /// How many rows the reply's shared filters keep, in words.
+    counted: Option<Task<Vec<SharedChange>, Vec<Option<String>>>>,
     /// The steps last applied from a reply, to offer undoing them.
     applied: Option<Applied>,
     /// A model being asked.
@@ -62,6 +66,38 @@ struct Asking {
     cancelled: Arc<AtomicBool>,
 }
 
+/// The changes to the shared filters that a reply proposes, with how many
+/// rows they keep. Returns whether to make them.
+fn show_shared(
+    ui: &mut egui::Ui,
+    changes: &[SharedChange],
+    counted: &mut Task<Vec<SharedChange>, Vec<Option<String>>>,
+    idle: bool,
+) -> bool {
+    ui.strong("For all linked datasets");
+    let counted = counted.show(ui, "Counting the rows they keep…");
+    let notes = counted.and_then(|counted| counted.as_ref().ok());
+    for (index, change) in changes.iter().enumerate() {
+        ui.label(change.label());
+        if let Some(note) = notes.and_then(|notes| notes.get(index)?.as_ref()) {
+            ui.weak(note);
+        }
+    }
+    if let Some(Err(error)) = counted {
+        ui.colored_label(ui.visuals().error_fg_color, error);
+    }
+    let adds = |change: &SharedChange| matches!(change, SharedChange::Add { .. });
+    let label = match (changes.iter().any(adds), changes.len()) {
+        (true, _) if changes.iter().all(adds) => "Filter all datasets",
+        (false, 1) => "Remove the shared filter",
+        (false, _) => "Remove the shared filters",
+        _ => "Change the shared filters",
+    };
+    ui.add_enabled(idle && notes.is_some(), egui::Button::new(label))
+        .on_hover_text("This is for every view of the linked datasets, not only this one")
+        .clicked()
+}
+
 /// A view, how many steps its history has and how many are applied.
 type HistoryPosition = (u64, usize, usize);
 
@@ -81,6 +117,8 @@ pub(super) enum Outcome {
     Status(String, bool),
     /// Apply these steps after the view's current step.
     Apply(Vec<TableEdit>),
+    /// Make these changes to the project's shared filters.
+    Share(Vec<SharedChange>),
     /// Go back to just after this many steps.
     UndoTo(usize),
     /// Start the server with the chosen local model.
@@ -101,14 +139,33 @@ impl AssistantForm {
     /// Note the steps a reply added, once they are in the view's history.
     /// The reply's check is cleared, so its steps are not applied twice.
     pub(super) fn applied(&mut self, view: u64, history: &TableHistory, count: usize) {
-        self.parsed = None;
-        self.checked = None;
+        self.keep_of_reply(|reply| {
+            reply.steps.clear();
+            reply.given.clear();
+        });
         let before = history.cursor() - count;
         self.applied = Some(Applied {
             view,
             before,
             steps: history.edits()[before..history.cursor()].to_vec(),
         });
+    }
+
+    /// Forget the reply's changes to the shared filters, once made.
+    pub(super) fn shared(&mut self) {
+        self.keep_of_reply(|reply| reply.shared.clear());
+    }
+
+    /// Leave out a part of the reply that was used; the rest can still be.
+    fn keep_of_reply(&mut self, leave_out: impl FnOnce(&mut Reply)) {
+        self.checked = None;
+        if let Some(Ok(reply)) = &mut self.parsed {
+            leave_out(reply);
+            if !(reply.steps.is_empty() && reply.shared.is_empty()) {
+                return;
+            }
+        }
+        self.parsed = None;
     }
 
     fn start_asking(
@@ -403,7 +460,23 @@ impl AssistantForm {
                 if !reply.explanation.is_empty() {
                     ui.label(egui::RichText::new(&reply.explanation).italics());
                 }
-                if reply.steps.is_empty() {
+                let shared = &reply.shared;
+                if !shared.is_empty() {
+                    let counted = self.counted.take();
+                    let same = counted.filter(|counted| counted.made_for == *shared);
+                    let counted = self.counted.insert(same.unwrap_or_else(|| {
+                        let links = links_in(offered);
+                        let changes = shared.clone();
+                        Task::start(shared.clone(), move || links.count_shared(&changes))
+                    }));
+                    if show_shared(ui, shared, counted, idle) {
+                        outcome = Some(Outcome::Share(shared.clone()));
+                    }
+                    if !reply.steps.is_empty() {
+                        ui.strong("In this view");
+                    }
+                }
+                if reply.steps.is_empty() && reply.shared.is_empty() {
                     ui.weak("The reply proposes no steps.");
                 }
                 for (index, step) in checked.steps.iter().enumerate() {
@@ -472,8 +545,8 @@ impl AssistantForm {
             .show(ctx, |ui| {
                 ui.weak(format!(
                     "{} characters, about {} tokens. The view's columns, metadata values and \
-                     steps are sent, with the columns of datasets its project links, never \
-                     readings.",
+                     steps are sent, with the columns of datasets its project links and the \
+                     shared filters, never readings.",
                     prompt.chars().count(),
                     prompt.len() / 4
                 ));

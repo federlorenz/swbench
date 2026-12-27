@@ -110,6 +110,7 @@ Above each table are the shared filters and how many rows they keep, and the cir
 - Calculated columns and **Values over time** are worked out on all rows too, and the filter then hides rows. An average is of the rows kept.
 - Columns that a view brings in from another dataset are worked out from the rows kept there too: with *room is kitchen* on Monitors, a village's mean is of its kitchen monitors.
 - A shared filter needs a column of the dataset itself. One made by a view's steps can only filter that view.
+- An assistant can propose shared filters too: see **Asking an assistant for steps**.
 - **Links off** shows all rows again and keeps the shared filters for the next time.
 - The switch and the filters are steps of the project, under **History**. The datasets' files do not change, and a view saved in one does not hold them.
 

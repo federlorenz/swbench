@@ -23,6 +23,7 @@ use anyhow::{bail, Context, Result};
 use links::AssistantLinks;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sharing::SharedChange;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod analysis;
@@ -30,6 +31,7 @@ pub mod connection;
 pub mod eval;
 pub mod links;
 pub mod plan_eval;
+pub mod sharing;
 
 /// What an assistant replies with: the steps to add to the view, in order,
 /// and a short explanation for the user.
@@ -48,6 +50,11 @@ pub struct Reply {
     #[serde(skip)]
     #[schemars(skip)]
     pub given: Vec<serde_json::Value>,
+    /// The changes to the project's shared filters it proposes, which are
+    /// not steps of the view.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub shared: Vec<SharedChange>,
 }
 
 /// The reply's steps, with the plot settings a step leaves out kept from
@@ -129,6 +136,32 @@ pub fn reply_format_with(style: PromptStyle, links: &AssistantLinks) -> serde_js
     let mut format = reply_format();
     links.add_to_format(&mut format);
     in_style(format, style)
+}
+
+/// Add to a reply's `format` the operation called `name`, whose fields are
+/// those of `T`.
+fn add_operation<T: JsonSchema>(format: &mut serde_json::Value, name: &str) {
+    let mut step = serde_json::to_value(schemars::schema_for!(T)).expect("a schema serialises");
+    let Some(object) = step.as_object_mut() else {
+        return;
+    };
+    object.remove("$schema");
+    object.remove("title");
+    if let Some(serde_json::Value::Object(own)) = object.remove("$defs") {
+        if let Some(definitions) = format["$defs"].as_object_mut() {
+            definitions.extend(own);
+        }
+    }
+    step["properties"]["operation"] = serde_json::json!({"type": "string", "const": name});
+    if let Some(required) = step["required"].as_array_mut() {
+        required.insert(0, "operation".into());
+    }
+    if let Some(steps) = format
+        .pointer_mut("/$defs/TableEdit/oneOf")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        steps.push(step);
+    }
 }
 
 /// How much of the reply format a prompt explains, to compare what helps
@@ -456,7 +489,10 @@ pub fn context(
     let mut text = String::new();
     dataset_section(&mut text, revision);
     table_section(&mut text, revision, history, &settings, request)?;
-    text.push_str(&links.section(|names| mentioned_columns(names, history, request)));
+    let mentions = |names: &[String]| mentioned_columns(names, history, request);
+    text.push_str(&links.section(mentions));
+    let table = view_columns(revision, &settings).selected;
+    text.push_str(&links.sharing_section(&table, mentions));
     text.push_str("\n# Request\n\n");
     text.push_str(request.trim());
     text.push('\n');
@@ -665,8 +701,23 @@ pub fn parse_reply_with(text: &str, links: &AssistantLinks) -> Result<Reply> {
         _ => bail!("The reply's JSON is not an object with \"steps\""),
     };
     let mut parsed = Vec::new();
+    let mut given = Vec::new();
+    let mut shared = Vec::new();
     let mut problems = Vec::new();
     for (index, step) in steps.iter().enumerate() {
+        match links.change(step) {
+            Some(Ok(change)) => {
+                if !shared.contains(&change) {
+                    shared.push(change);
+                }
+                continue;
+            }
+            Some(Err(error)) => {
+                problems.push(format!("Step {}: {error:#}", index + 1));
+                continue;
+            }
+            None => given.push(step.clone()),
+        }
         let read = links.step(step).unwrap_or_else(|| {
             let step = serde_json::from_value::<TableEdit>(step.clone())?;
             // A reply does not name a file of the user's to read.
@@ -690,7 +741,8 @@ pub fn parse_reply_with(text: &str, links: &AssistantLinks) -> Result<Reply> {
     Ok(Reply {
         steps: parsed,
         explanation,
-        given: steps,
+        given,
+        shared,
     })
 }
 

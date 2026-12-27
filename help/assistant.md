@@ -79,6 +79,18 @@ The prompt is about 15,000 tokens. A local model needs a context of at least 32,
 
 A step that sets some of a plot section's settings, such as only a map's scale bar, changes only those, and keeps the rest of the section as it was. The plot type and axes, and the groups, are set whole.
 
+## Filtering a whole project
+
+With **Links on**, the assistant can also propose a shared filter, which goes to all the datasets linked. In the demo project, ask for *only the villages in the north, everywhere*.
+
+- Such a filter is listed apart, under **For all linked datasets**, with how many rows it keeps. It applies only when you press **Filter all datasets**, on its own: the steps of the view have their own button.
+- It can propose to remove a shared filter in use too, such as for *show the south instead*.
+- It is told which shared filters are in use and how many of the dataset's rows they keep, so that it can say when a result is about a part of the data.
+- Values must be written as the data has them: *north* does not find *North*. The app counts the rows on your computer, and a filter that keeps none can't be applied.
+- To undo, use **Undo** on the project's screen, or the **×** beside the filter above the table.
+
+Without links on, it can't propose shared filters. For one view alone, ask for *in this view*.
+
 ## What the prompt holds
 
 The prompt describes the view, not your readings:
@@ -86,7 +98,7 @@ The prompt describes the view, not your readings:
 - The number of sources, their schemas, the number of readings and their time range.
 - The table's columns, with their types and units, and the values of metadata columns such as site. Above 60 columns, only those your request or the view's steps mention are described, and the rest are listed by name.
 - The view's current steps.
-- In a project, the names of its links from this dataset, the columns they match, and the names and types of the other datasets' columns.
+- In a project, the names of its links from this dataset, the columns they match, and the names and types of the other datasets' columns. With **Links on**, also its shared filters in use, with their values, and how many of this dataset's rows they keep.
 - Instructions, the format of the steps with a description of each, a short guide to how steps work, examples and the help on calculated columns.
 
 No readings are included. Column names and metadata values can still say something about a study, so think about where you send them: a local model keeps them on your computer.
@@ -105,4 +117,4 @@ A planned view can start from another view, taking its steps first: one of the d
 
 In a project, planned views can use its links too. Their steps are applied without showing them to you first, so where a link does not say what to do with a row that matches several, the assistant leaves that to you: the view shows a message instead of its table if there are such rows. Undo its steps, and link again under **Link dataset** with your choice. For views of the first dataset of a link, you can avoid that by choosing in the project's link before planning.
 
-The plan's prompt describes the dataset's info text, its sources and time range, the columns of the Full and Simplified Views, and its open and saved table views with their steps and info, and the links it can use in a project, never its readings.
+The plan's prompt describes the dataset's info text, its sources and time range, the columns of the Full and Simplified Views, and its open and saved table views with their steps and info, and the links it can use in a project with the shared filters in use, never its readings. It can't propose shared filters, as its steps are applied without showing them to you first.

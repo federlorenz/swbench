@@ -391,6 +391,7 @@ pub fn context(
              what to do with them.\n",
         );
     }
+    text.push_str(&links.sharing_section(&[], |_| BTreeSet::new()));
     text.push_str("\n# Views of the dataset\n\n");
     let views = dataset_views(doc);
     if views.is_empty() {
