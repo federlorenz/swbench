@@ -80,7 +80,7 @@ impl FormView {
                     "The server has no Excel file for this form: it was made another way.".into()
                 }
                 _ => "This dataset was made from the form's XML, not its Excel file. To see that, \
-                      choose the .xlsx in ODK → Update from export…"
+                      choose the .xlsx in ODK › Update from export…"
                     .into(),
             }),
             Ok(Err(error)) => State::Missing(format!("{error:#}")),

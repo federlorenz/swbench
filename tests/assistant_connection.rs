@@ -1,6 +1,6 @@
 //! Asking models for steps, against a server on this computer that answers
 //! as an OpenAI-compatible server or Anthropic's API would.
-use sensor_workbench::assistant::links::AssistantLinks;
+use sensor_workbench::assistant::links::{AssistantLinks, Offers};
 use sensor_workbench::{
     assistant::{
         connection::{ask_for_steps, Connection, Provider},
@@ -678,7 +678,10 @@ fn a_model_can_use_a_projects_links() -> anyhow::Result<()> {
         several: Several::Summarise,
         once: false,
     };
-    let offers = [("same site".to_owned(), other, rule)];
+    let offers = Offers {
+        links: vec![("same site".to_owned(), other, rule)],
+        ..Offers::default()
+    };
     let links = AssistantLinks::read(&document.workspace, &offers, true);
     let step = |link: &str| {
         format!(

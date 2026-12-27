@@ -3,7 +3,7 @@
 use sensor_workbench::{
     assistant::{
         self,
-        links::{several_in_words, AssistantLinks},
+        links::{several_in_words, AssistantLinks, Offers},
         PromptStyle,
     },
     dataset::{Condition, Value},
@@ -1047,7 +1047,10 @@ fn an_assistant_uses_a_projects_links() {
     };
     let base = open(&visits);
     let read = |base: &Open, path: &Path, rule: ProjectLink, proposes| {
-        let offers = [("visited".to_owned(), path.to_owned(), rule)];
+        let offers = Offers {
+            links: vec![("visited".to_owned(), path.to_owned(), rule)],
+            ..Offers::default()
+        };
         AssistantLinks::read(&base.document.workspace, &offers, proposes)
     };
     let links = read(&base, &households, rule.clone(), true);

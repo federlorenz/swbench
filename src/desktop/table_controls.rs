@@ -1,5 +1,6 @@
 use super::{
     linked_columns::{Here, Pick, Place},
+    project_links::settle_for_assistant,
     sidebar_sections, Desktop, Finished, RawTable, SidebarTabColor, Tab, TableRows, ViewDisplay,
 };
 use crate::{
@@ -209,6 +210,12 @@ struct InfoForm {
     view: u64,
     shown: String,
     text: String,
+}
+
+impl Controls {
+    pub(super) fn shows_assistant(&self) -> bool {
+        self.section == Some(Section::Assistant)
+    }
 }
 
 impl InfoForm {
@@ -1402,6 +1409,7 @@ impl Desktop {
         let blocked = self.redo_block(view);
         let mut expanded = self.open.table_controls.section;
         let link_offers = self.link_offers();
+        let (assistant_offers, hindrances) = self.assistant_offers();
         let own = self.project_name_of(&self.open);
         // How the table's links matched, once it is prepared.
         let links = self
@@ -2176,13 +2184,14 @@ impl Desktop {
                     });
                 }
                 Section::Assistant => {
+                    brought = settle_for_assistant(ui, &hindrances);
                     assistant_outcome = assistant_form.show(
                         ui,
                         view,
                         history,
                         revision,
                         assistant_access.take(),
-                        (&doc.workspace, &link_offers.links),
+                        (&doc.workspace, &assistant_offers),
                         idle,
                     );
                 }

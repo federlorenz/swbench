@@ -33,7 +33,12 @@ When a step does not fit, or the reply cannot be read, **Copy problems** copies 
 
 When the view's dataset is in an open project, the assistant can bring in columns from the datasets it is linked to: *mean weight by stove*, with the weights in one dataset and the stoves in another.
 
-- It uses only the links made on the project's screen, as they are. It does not make links or choose which columns to match. If two datasets have no link, make one first, under **Links**.
+It also reaches datasets linked through others. In the demo project, monitors are linked to households, and households to villages. So in a view of **Monitors** you can ask for *mean PM2.5 by district*, though the district is in **Villages**: each reading gets that of its household's village.
+
+[[demo-project]]
+
+- It uses only the links made on the project's screen, as they are. It does not make links or choose which columns to match. If no links lead to a dataset, make one first, under **Links**.
+- To a dataset further away it takes the shortest way, by the main links. If there are several as short, or a main link is still to be chosen, the **Assistant** section asks you to choose. Until you do, the assistant is told that it can't use that dataset.
 - Under each such step, the app says what happens to a row that matches several. If the link leaves that open, the assistant may propose an answer, such as the latest or the mean. Applying the step is agreeing to it, so read it first.
 - After applying, **Link dataset** in the left sidebar says how many rows matched.
 

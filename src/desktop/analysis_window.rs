@@ -1,7 +1,8 @@
-//! Tools → Analysis assistant…: ask a model, or a chat assistant, which
+//! Tools › Analysis assistant…: ask a model, or a chat assistant, which
 //! views would answer a question about the whole dataset; look over and edit
 //! its plan; and open the views chosen, each with its info text, with the
 //! plan's request waiting in its Assistant section.
+use super::project_links::settle_for_assistant;
 use super::*;
 use crate::assistant::{
     analysis::{self, MadeView, Plan, PlanLayout, PlannedView},
@@ -91,7 +92,7 @@ struct Asking {
 }
 
 impl Desktop {
-    /// Tools → Analysis assistant….
+    /// Tools › Analysis assistant….
     pub(super) fn analysis_window(&mut self, ctx: &egui::Context) {
         self.collect_made_views();
         if !self.open.analysis.open {
@@ -158,6 +159,10 @@ impl Desktop {
                     "For example: an overview of what this dataset holds and how complete it is",
                 ),
         );
+        let (_, hindrances) = self.assistant_offers();
+        if let Some(chosen) = settle_for_assistant(ui, &hindrances) {
+            self.bring_column(ui.ctx(), chosen);
+        }
         let has_request = !self.open.analysis.request.trim().is_empty();
         let local = self.local_status();
         let connected = self.app_settings.assistant.connection.is_set();
@@ -246,7 +251,7 @@ impl Desktop {
             }
         }
         if !connected {
-            ui.weak("Settings → Assistant… connects a model to ask from here.");
+            ui.weak("Settings › Assistant… connects a model to ask from here.");
         }
         if let Some(model) = start_local {
             let ctx = ui.ctx().clone();
@@ -331,7 +336,7 @@ impl Desktop {
         let Some(document) = &self.open.document else {
             return AssistantLinks::default();
         };
-        AssistantLinks::read(&document.workspace, &self.link_offers().links, false)
+        AssistantLinks::read(&document.workspace, &self.assistant_offers().0, false)
     }
 
     fn start_planning(&mut self, ctx: &egui::Context, revision: &Revision) {
