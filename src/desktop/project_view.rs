@@ -1050,7 +1050,9 @@ mod tests {
 
     #[test]
     fn the_demo_project_opens_at_a_view_and_is_made_once() {
-        use crate::demo::project::{MONITORS, STOVE_VIEW, VILLAGES, VILLAGE_VIEW};
+        use crate::demo::project::{
+            HOUSEHOLDS, MONITORS, STOVE_VIEW, VILLAGES, VILLAGE_VIEW, VISITS,
+        };
         fn settle(app: &mut Desktop, ctx: &egui::Context) {
             wait(app);
             app.open_made_demo_project(ctx);
@@ -1086,6 +1088,45 @@ mod tests {
         assert!(app.job.is_none() && app.projects.shown);
         let project = app.projects.project.as_ref().unwrap();
         assert_eq!(project.folder(), folder);
+
+        // An assistant is offered the villages for the monitors, through the
+        // households between them.
+        app.open_demo_project(&ctx, Some(STOVE_VIEW.into()));
+        settle(&mut app, &ctx);
+        assert!(shown(&app, MONITORS));
+        let through = |app: &Desktop| {
+            let (offers, hindrances) = app.assistant_offers();
+            assert_eq!(offers.links.len(), 2);
+            assert_eq!(offers.unsettled.len(), hindrances.len());
+            let further = offers.further.first().map(|further| {
+                assert_eq!(further.dataset, VILLAGES);
+                let last = &further.way.last().unwrap().link.rule;
+                last.from.clone()
+            });
+            (further, offers.unsettled)
+        };
+        assert_eq!(through(&app), (Some(HOUSEHOLDS.into()), Vec::new()));
+        // With another way as short, the user is to choose.
+        let project = app.projects.project.as_ref().unwrap();
+        let mut links = project.links().iter();
+        let link = links.find(|(name, _)| name == "village of household");
+        let mut link = link.unwrap().1.clone();
+        link.from = VISITS.into();
+        link.pairs[0].column = "hhid".into();
+        app.make_project_step(ProjectStep::SetLink {
+            name: "village of visit".into(),
+            was: None,
+            link,
+        });
+        let (further, unsettled) = through(&app);
+        assert!(further.is_none() && unsettled[0].0 == VILLAGES);
+        let ways = "through Households, or through Visits, and the user is to choose one";
+        assert!(unsettled[0].1.ends_with(ways), "{unsettled:?}");
+        app.make_project_step(ProjectStep::SetWay {
+            between: [MONITORS.into(), VILLAGES.into()],
+            through: vec![HOUSEHOLDS.into()],
+        });
+        assert_eq!(through(&app), (Some(HOUSEHOLDS.into()), Vec::new()));
 
         // Closed, the next is a new one, and the last stays as it was.
         app.close_project(&ctx);

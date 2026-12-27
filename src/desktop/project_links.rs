@@ -2,9 +2,10 @@
 //! made and checked once for their views to use.
 use super::link_rule::{show_counts, LinkOffers, RuleForm, Sides, Task};
 use super::project_map::{self, same_two, Main, MapAct, Node, Pair, ProjectMap};
-use super::shared_filters::SharedFilters;
+use super::shared_filters::{hops, show_hindrance, Hindrance, SharedFilters};
 use super::*;
 use crate::{
+    assistant::links::{Further, Offers},
     linked::{self, LinkCounts, Linkable, Several},
     projects::{Project, ProjectLink, ProjectStep},
 };
@@ -76,6 +77,85 @@ impl Desktop {
         }
         LinkOffers { open, links }
     }
+
+    /// What an assistant can use in the dataset shown: the project's links
+    /// of it, and the datasets linked to it through others, by the ways that
+    /// shared filters go. Also returns what is in the way of those.
+    pub(super) fn assistant_offers(&self) -> (Offers, Vec<Hindrance>) {
+        let mut offers = Offers {
+            links: self.link_offers().links,
+            ..Offers::default()
+        };
+        let mut hindrances = Vec::new();
+        let own = self.project_name_of(&self.open);
+        let (Some(project), Some(own)) = (&self.projects.project, own) else {
+            return (offers, hindrances);
+        };
+        let pairs = project_map::pairs_of(project);
+        for dataset in project.datasets() {
+            let name = &dataset.name;
+            let both = [own.clone(), name.clone()];
+            if *name == own || pairs.iter().any(|pair| same_two(&pair.between, &both)) {
+                continue;
+            }
+            match hops(project, &self.projects.links.map, &pairs, &own, name) {
+                Ok(None) => {}
+                Ok(Some(way)) => offers
+                    .further
+                    .extend(project.path_of(name).map(|file| Further {
+                        dataset: name.clone(),
+                        file,
+                        way,
+                    })),
+                Err(hindrance) => {
+                    offers.unsettled.push((name.clone(), hindrance.to_string()));
+                    hindrances.push(hindrance);
+                }
+            }
+        }
+        (offers, hindrances)
+    }
+
+    /// Whether an assistant can be asked for steps now, so that the ways to
+    /// further datasets are wanted.
+    pub(super) fn asks_assistant(&self) -> bool {
+        self.open.analysis.open || self.open.table_controls.shows_assistant()
+    }
+}
+
+/// Says which linked datasets an assistant can't use until the user chooses
+/// how they match. Returns what was chosen.
+pub(super) fn settle_for_assistant(
+    ui: &mut egui::Ui,
+    hindrances: &[Hindrance],
+) -> Option<linked_columns::Outcome> {
+    use linked_columns::Outcome;
+    let mut outcome = None;
+    // Links that are in the way to several datasets are chosen once.
+    let mut said = Vec::new();
+    for hindrance in hindrances {
+        if said.contains(&hindrance) {
+            continue;
+        }
+        said.push(hindrance);
+        match hindrance {
+            Hindrance::Looking => {
+                ui.weak("Looking at the project's links…");
+            }
+            Hindrance::NoMatches(_) => {}
+            Hindrance::Ways { .. } | Hindrance::MainLink(_) => {
+                let step =
+                    show_hindrance(ui, "For the assistant to use more datasets: ", hindrance);
+                outcome = step.map(Outcome::Step).or(outcome);
+                if matches!(hindrance, Hindrance::MainLink(_))
+                    && ui.small_button("Show links").clicked()
+                {
+                    outcome = Some(Outcome::ShowLinks);
+                }
+            }
+        }
+    }
+    outcome
 }
 
 impl ProjectLinks {

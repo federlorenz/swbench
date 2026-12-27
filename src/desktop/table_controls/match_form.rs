@@ -56,7 +56,7 @@ impl MatchForm {
         if aggregated {
             ui.weak(
                 "Match readings before an aggregation, on each reading: add this step before \
-                 Aggregate (with History → Insert step), then aggregate to compare windows.",
+                 Aggregate (with History › Insert step), then aggregate to compare windows.",
             );
             return None;
         }

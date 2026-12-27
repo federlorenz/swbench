@@ -1495,7 +1495,7 @@ fn components_controls(
                     }
                 });
             ui.weak(
-                "With a colour column or a grid, the colour map is set under Style → \
+                "With a colour column or a grid, the colour map is set under Style › \
                  Heatmap cells; values beyond typed limits take the end colours.",
             );
             map_overlay_controls(ui, &mut components.map_overlays);
@@ -1509,7 +1509,7 @@ fn components_controls(
                 BarStatistic::ALL,
                 BarStatistic::label,
             );
-            ui.weak("The colour map is set under Style → Heatmap cells.");
+            ui.weak("The colour map is set under Style › Heatmap cells.");
             let width = (ui.available_width() - 70.0).max(80.0);
             egui::Grid::new("color_limits")
                 .num_columns(2)

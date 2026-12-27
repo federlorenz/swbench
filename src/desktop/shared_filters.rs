@@ -51,6 +51,32 @@ pub(super) enum Hindrance {
     },
 }
 
+impl std::fmt::Display for Hindrance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Looking => write!(f, "the project's links are still being looked at"),
+            Self::MainLink([a, b]) => write!(
+                f,
+                "the links between {a} and {b} match different rows, and the user is to choose \
+                 which is the main one"
+            ),
+            Self::NoMatches([a, b]) => write!(f, "the links between {a} and {b} give no matches"),
+            Self::Ways {
+                between: [a, b],
+                ways,
+            } => {
+                let ways: Vec<_> = ways.iter().map(|way| way.join(" and ")).collect();
+                write!(
+                    f,
+                    "there are several ways from {a} to {b}, through {}, and the user is to \
+                     choose one",
+                    ways.join(", or through ")
+                )
+            }
+        }
+    }
+}
+
 /// How a dataset stands with the shared filters.
 #[derive(Clone, Debug)]
 pub(super) enum Standing {
@@ -439,6 +465,7 @@ impl Desktop {
             .map(|dataset| self.project_name_of(dataset))
             .collect();
         let mut kept = BTreeMap::new();
+        let asks = self.asks_assistant();
         let on = self.projects.project.as_ref();
         let on = on.is_some_and(|project| project.links_on());
         if on {
@@ -464,6 +491,8 @@ impl Desktop {
                     kept.insert(name.clone(), own.with_others(others));
                 }
             }
+        } else if let (true, Some(project)) = (asks, &mut self.projects.project) {
+            self.projects.links.map.follow(ctx, project);
         }
         let mut names = names.into_iter();
         let mut rows = || {

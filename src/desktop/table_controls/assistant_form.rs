@@ -5,15 +5,14 @@ use crate::{
     assistant::{
         self,
         connection::{ask_for_steps, correction, Attempt, Connection},
-        links::{several_in_words, AssistantLinks},
+        links::{several_in_words, AssistantLinks, Offers},
         Checked, PromptStyle, Reply, StepStatus,
     },
     model::Revision,
-    projects::ProjectLink,
     table_view::{TableEdit, TableHistory},
 };
 use eframe::egui;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc, Arc,
@@ -48,7 +47,7 @@ pub(super) struct ModelAccess<'a> {
 }
 
 /// The view's workspace, and the project's links that it could use.
-type Offered<'a> = (&'a Path, &'a [(String, PathBuf, ProjectLink)]);
+type Offered<'a> = (&'a Path, &'a Offers);
 
 /// Those links as an assistant can use them. The user sees its steps before
 /// applying them, so it may propose what to do with several matches.
@@ -128,7 +127,7 @@ impl AssistantForm {
             (access.connection.clone(), access.key.clone(), access.style);
         let (revision, history, request) =
             (Arc::clone(revision), history.clone(), self.request.clone());
-        let (workspace, offers) = (offered.0.to_owned(), offered.1.to_vec());
+        let (workspace, offers) = (offered.0.to_owned(), offered.1.clone());
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let result = (|| {
@@ -270,7 +269,7 @@ impl AssistantForm {
                             .button(format!("Start {}", model.name))
                             .on_hover_text(format!(
                                 "Load {} into memory (about {:.0} GB) to ask it; it stays \
-                                 there until you stop it in Settings → Assistant… or close \
+                                 there until you stop it in Settings › Assistant… or close \
                                  the app",
                                 model.name, model.size_gb
                             ))
@@ -340,7 +339,7 @@ impl AssistantForm {
             self.start_asking(ui.ctx(), view, history, revision, access, offered);
         }
         if access.is_none() {
-            ui.weak("Settings → Assistant… connects a model to ask from here.");
+            ui.weak("Settings › Assistant… connects a model to ask from here.");
         }
         if let Some((note, warning)) = &self.asked {
             if *warning {

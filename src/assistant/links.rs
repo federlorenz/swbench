@@ -6,7 +6,8 @@ use super::kind_name;
 use crate::{
     dataset::FieldKind,
     linked::{
-        self, brought_kind, linkable, DatasetLink, LinkColumn, LinkRule, LinkSummary, Several,
+        self, brought_kind, linkable, shared::Hop, through::along, DatasetLink, LinkColumn,
+        LinkPair, LinkRule, LinkSummary, Several,
     },
     projects::ProjectLink,
     table_view::{ColumnEdit, TableEdit},
@@ -23,10 +24,47 @@ use std::{
 /// ordinary link step of it.
 const OPERATION: &str = "use_link";
 
+/// What a project offers a view of one of its datasets.
+#[derive(Clone, Debug, Default)]
+pub struct Offers {
+    /// The links of the dataset itself: what to call each, the other
+    /// dataset's file, and the rule from this dataset's side.
+    pub links: Vec<(String, PathBuf, ProjectLink)>,
+    /// The datasets that are linked to it through others.
+    pub further: Vec<Further>,
+    /// Those that can't be used yet, and why, for the assistant to say.
+    pub unsettled: Vec<(String, String)>,
+}
+
+/// A dataset linked through others, and the way there.
+#[derive(Clone, Debug)]
+pub struct Further {
+    pub dataset: String,
+    pub file: PathBuf,
+    /// From the view's dataset to this one.
+    pub way: Vec<Hop>,
+}
+
+impl Further {
+    /// The datasets between the two.
+    fn through(&self) -> Vec<String> {
+        let between = &self.way[..self.way.len().saturating_sub(1)];
+        between
+            .iter()
+            .map(|hop| match hop.forward {
+                true => hop.link.rule.to.clone(),
+                false => hop.link.rule.from.clone(),
+            })
+            .collect()
+    }
+}
+
 /// The links of a project that a view can use, for an assistant.
 #[derive(Clone, Debug, Default)]
 pub struct AssistantLinks {
     links: Vec<AssistantLink>,
+    /// The datasets that can't be used yet, and why.
+    unsettled: Vec<(String, String)>,
     /// Whether an assistant may propose what to do with a row that matches
     /// several where the link leaves it open. Only where the user sees its
     /// steps before they are applied, as the choice is theirs.
@@ -37,8 +75,11 @@ pub struct AssistantLinks {
 struct AssistantLink {
     /// What to call it, and the other dataset.
     name: String,
-    dataset: String,
-    rule: ProjectLink,
+    to: String,
+    /// The datasets it goes through.
+    through: Vec<String>,
+    /// The step it makes, with no columns yet.
+    rule: DatasetLink,
     columns: Vec<(String, FieldKind)>,
 }
 
@@ -75,27 +116,48 @@ struct UseColumn {
 }
 
 impl AssistantLinks {
-    /// The links in `offers`, each with what to call it, the other dataset's
-    /// file and the rule from the side of the dataset of `workspace`. One
+    /// The links in `offers` to a view of the dataset of `workspace`. One
     /// whose dataset cannot be read is left out.
-    pub fn read(
-        workspace: &Path,
-        offers: &[(String, PathBuf, ProjectLink)],
-        proposes_several: bool,
-    ) -> Self {
-        let links = offers
+    pub fn read(workspace: &Path, offers: &Offers, proposes_several: bool) -> Self {
+        let mut links: Vec<_> = offers
+            .links
             .iter()
             .filter_map(|(name, path, rule)| {
+                let dataset = linked::reference(workspace, path).ok()?;
                 Some(AssistantLink {
                     name: name.clone(),
-                    dataset: linked::reference(workspace, path).ok()?,
-                    rule: rule.clone(),
+                    to: rule.to.clone(),
+                    through: Vec::new(),
+                    rule: rule.with_columns(dataset, Vec::new()),
                     columns: linkable(path, rule.view.as_deref()).ok()?.columns,
                 })
             })
             .collect();
+        let mut unsettled = offers.unsettled.clone();
+        for further in &offers.further {
+            let rule = along(&further.way, Vec::new(), Several::Stop, |file| {
+                linked::reference(workspace, file)
+            });
+            let (rule, columns) = match (rule, linkable(&further.file, None)) {
+                (Ok(rule), Ok(linkable)) => (rule, linkable.columns),
+                (Err(error), _) => {
+                    unsettled.push((further.dataset.clone(), format!("{error:#}")));
+                    continue;
+                }
+                (_, Err(_)) => continue,
+            };
+            let through = further.through();
+            links.push(AssistantLink {
+                name: format!("{}, through {}", further.dataset, through.join(" and ")),
+                to: further.dataset.clone(),
+                through,
+                rule,
+                columns,
+            });
+        }
         Self {
             links,
+            unsettled,
             proposes_several,
         }
     }
@@ -146,36 +208,10 @@ impl AssistantLinks {
              these links, with a use_link step.\n",
         );
         for link in &self.links {
-            let pairs: Vec<_> = link
-                .rule
-                .pairs
-                .iter()
-                .map(|pair| {
-                    let within = match pair.within {
-                        Some(within) if pair.rule != LinkRule::Equal => {
-                            format!(", within {within} (milliseconds for times)")
-                        }
-                        _ => String::new(),
-                    };
-                    format!(
-                        "its `{}` {} this table's `{}`{within}",
-                        pair.other,
-                        pair.rule.label(),
-                        pair.column
-                    )
-                })
-                .chain(link.rule.condition.as_ref().map(|condition| {
-                    format!("this formula is true, `this` being this table's row: `{condition}`")
-                }))
-                .collect();
             text.push_str(&format!(
-                "\nLink \"{}\": a row of {} matches where {}. {}\n",
+                "\nLink \"{}\": {}. {}\n",
                 link.name,
-                match &link.rule.view {
-                    Some(view) => format!("the view \"{view}\" of {}", link.rule.to),
-                    None => link.rule.to.clone(),
-                },
-                pairs.join(" and "),
+                link.matches(),
                 match &link.rule.several {
                     Several::Summarise =>
                         "Several matches are summarised: give each column a summary.".to_owned(),
@@ -220,6 +256,15 @@ impl AssistantLinks {
                 ));
             }
         }
+        if !self.unsettled.is_empty() {
+            text.push_str(
+                "\nThese datasets are linked too, but can't be used yet. If the request needs \
+                 one, leave out the steps that do and say why in the explanation:\n",
+            );
+            for (dataset, why) in &self.unsettled {
+                text.push_str(&format!("- {dataset}: {why}\n"));
+            }
+        }
         text
     }
 
@@ -260,7 +305,7 @@ impl AssistantLinks {
                     )
                 }
             })?;
-        let other = &link.rule.to;
+        let other = &link.to;
         let kind_of = |name: &str| {
             let mut columns = link.columns.iter();
             columns
@@ -288,6 +333,11 @@ impl AssistantLinks {
                     kind_of(by)?;
                 }
                 if let Several::Smallest { of } = &several {
+                    ensure!(
+                        link.through.is_empty(),
+                        "a formula can't decide between matches through other datasets: take \
+                         the first or last by a column, or summarise them"
+                    );
                     let names = crate::query::link_formula::names(of)?;
                     names
                         .other
@@ -329,12 +379,79 @@ impl AssistantLinks {
         Ok(TableEdit::ColumnValues {
             edit: ColumnEdit::Link {
                 link: Box::new(DatasetLink {
+                    joined: !link.through.is_empty() && several == Several::Repeat,
                     several,
-                    ..link.rule.with_columns(link.dataset.clone(), columns)
+                    columns,
+                    ..link.rule.clone()
                 }),
             },
         })
     }
+}
+
+impl AssistantLink {
+    /// Which rows of the other dataset match, in words.
+    fn matches(&self) -> String {
+        let rule = &self.rule;
+        if self.through.is_empty() {
+            let there = match &rule.view {
+                Some(view) => format!("the view \"{view}\" of {}", self.to),
+                None => self.to.clone(),
+            };
+            let matched = matched(&rule.pairs, rule.condition.as_deref(), None);
+            return format!("a row of {there} matches where {matched}");
+        }
+        let mut before = None;
+        let mut hops = Vec::new();
+        let names = self.through.iter().chain([&self.to]);
+        for (hop, name) in rule.through.iter().zip(names) {
+            let matched = matched(&hop.pairs, hop.condition.as_deref(), before);
+            let one = match &hop.several {
+                Several::First { by } => format!(", the one with the lowest `{by}` of several"),
+                Several::Last { by } => format!(", the one with the highest `{by}` of several"),
+                Several::Smallest { of } => {
+                    format!(", the one with the smallest `{of}` of several")
+                }
+                Several::Stop | Several::Summarise | Several::Repeat => String::new(),
+            };
+            hops.push(format!("a row of {name} matches where {matched}{one}"));
+            before = Some(name);
+        }
+        format!(
+            "{}. The matches are the rows of {} reached at the end, each counted once",
+            hops.join("; from there, "),
+            self.to
+        )
+    }
+}
+
+/// When a row matches one of this table, or of the dataset `before` it on
+/// the way.
+fn matched(pairs: &[LinkPair], condition: Option<&str>, before: Option<&String>) -> String {
+    let row = match before {
+        Some(before) => format!("the row of {before}"),
+        None => "this table's row".to_owned(),
+    };
+    let pairs = pairs.iter().map(|pair| {
+        let within = match pair.within {
+            Some(within) if pair.rule != LinkRule::Equal => {
+                format!(", within {within} (milliseconds for times)")
+            }
+            _ => String::new(),
+        };
+        let column = match before {
+            Some(before) => format!("the `{}` of {before}", pair.column),
+            None => format!("this table's `{}`", pair.column),
+        };
+        format!(
+            "its `{}` {} {column}{within}",
+            pair.other,
+            pair.rule.label()
+        )
+    });
+    let condition = condition
+        .map(|condition| format!("this formula is true, `this` being {row}: `{condition}`"));
+    pairs.chain(condition).collect::<Vec<_>>().join(" and ")
 }
 
 /// What a link step does with a row that matches several, for the user to
