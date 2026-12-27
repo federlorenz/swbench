@@ -108,7 +108,7 @@ impl SeveralForm {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Stop => "Don't link; tell me",
+            Self::Stop => "Stop and ask me",
             Self::First => "Take the first by",
             Self::Last => "Take the last by",
             Self::Smallest => "Take the smallest of",
@@ -467,8 +467,8 @@ impl RuleForm {
         }
         ui.checkbox(&mut self.once, "Use each of its rows only once")
             .on_hover_text(
-                "Don't link while two rows match the same row of the other dataset, such as two \
-                 monitors taking the same visit; tell me which",
+                "Stop while two rows match the same row of the other dataset, such as two \
+                 monitors taking the same visit, and say which",
             );
     }
 
