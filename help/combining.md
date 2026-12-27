@@ -71,7 +71,7 @@ Text in a pair matches exactly, apart from spaces around it; a number matches te
 
 A link expects one match for each row, and never picks one silently. Under **If a row matches several**:
 
-- **Don't link; tell me**: the link does not apply, and says which rows have several. Often the answer is another column to match by.
+- **Stop and ask me**: the link does not apply until you decide, and says which rows have several. Often the answer is another column to match by.
 - **Take the first by** or **Take the last by** a column you choose, such as the visit's date. If that column is blank or the same in the matches, the link stops rather than guess.
 - **Take the smallest of** a formula over the two rows, such as `abs(this.start - other.visit)` for the nearest in time, or `-other.score` for the highest score. If it is blank or the same for the best matches, the link stops. **Matched rows** then shows its value, largest first.
 - **Summarise them**: each column becomes a count, mean, median, minimum, maximum, sum or list of the matches' values.

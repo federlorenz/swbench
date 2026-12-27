@@ -30,7 +30,7 @@ In the examples, *this* is the view you are in and *other* the dataset you link 
 
 | If a row matches several | Choose |
 |---|---|
-| It never should | Don't link; tell me |
+| It never should | Stop and ask me |
 | The latest or earliest counts | Take the last by, or Take the first by |
 | The closest or best counts | Take the smallest of |
 | You need a mean, total or count | Summarise them |
