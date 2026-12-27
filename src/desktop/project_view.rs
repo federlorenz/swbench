@@ -26,6 +26,10 @@ pub(super) struct ProjectState {
     pub(super) views_prompt: Option<project_views::ViewsPrompt>,
     /// The view to open once its dataset is.
     pub(super) opening_view: Option<String>,
+    /// The demo project's folder, once made, and its view to open with it.
+    demo: Option<(PathBuf, Option<String>)>,
+    /// The folder of one just made, to open.
+    pub(super) made_demo: Option<PathBuf>,
     pub(super) versions: crate::project_versions::Versions,
     /// What changed in the datasets of each view, by its name, and when
     /// that was last looked at.
@@ -224,6 +228,46 @@ impl Desktop {
         self.close_project(ctx);
     }
 
+    /// Open the demo project, new each time, at its view `view` if given. If
+    /// it is open, only show it.
+    pub(super) fn open_demo_project(&mut self, ctx: &egui::Context, view: Option<String>) {
+        if self.demo_project_is_open() {
+            self.projects.shown = true;
+            if let Some(view) = view {
+                let act = project_views::ViewAct::Open(view);
+                if let Err(error) = self.act_on_view(ctx, act) {
+                    self.show_error(error);
+                }
+            }
+            return;
+        }
+        self.projects.demo = Some((PathBuf::new(), view));
+        self.run(ctx, "Making the demo project…", || {
+            Ok(Finished::DemoProject(crate::demo::project::create()?))
+        });
+    }
+
+    fn demo_project_is_open(&self) -> bool {
+        let (Some(project), Some((demo, _))) = (&self.projects.project, &self.projects.demo) else {
+            return false;
+        };
+        let place = |folder: &Path| folder.canonicalize().ok();
+        place(project.folder()).is_some_and(|open| Some(open) == place(demo))
+    }
+
+    /// Open the demo project just made.
+    pub(super) fn open_made_demo_project(&mut self, ctx: &egui::Context) {
+        if self.job.is_some() {
+            return;
+        }
+        let Some(folder) = self.projects.made_demo.take() else {
+            return;
+        };
+        let view = self.projects.demo.take().and_then(|(_, view)| view);
+        self.projects.demo = Some((folder.clone(), view));
+        self.go_to_project(ctx, Next::Open(folder));
+    }
+
     #[cfg(test)]
     pub(super) fn open_project(&mut self, ctx: &egui::Context, folder: &Path) {
         self.go_to_project(ctx, Next::Open(folder.to_owned()));
@@ -369,6 +413,12 @@ impl Desktop {
             .collected
             .take()
             .unwrap_or_else(|| format!("Opened the project {name}, with {opened} {datasets}."));
+        if self.demo_project_is_open() {
+            self.status = "Opened the demo project, a new copy to try things in.".into();
+            if let Some((_, view)) = &mut self.projects.demo {
+                self.projects.opening_view = view.take();
+            }
+        }
         self.error = !failed.is_empty();
         if self.error {
             self.status += &format!(" Could not open {}", failed.join("; "));
@@ -996,6 +1046,57 @@ mod tests {
             thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(app.job.is_none(), "{}", app.status);
+    }
+
+    #[test]
+    fn the_demo_project_opens_at_a_view_and_is_made_once() {
+        use crate::demo::project::{MONITORS, STOVE_VIEW, VILLAGES, VILLAGE_VIEW};
+        fn settle(app: &mut Desktop, ctx: &egui::Context) {
+            wait(app);
+            app.open_made_demo_project(ctx);
+            wait(app);
+            app.open_waiting_view(ctx);
+            wait(app);
+            assert!(!app.error, "{}", app.status);
+        }
+        let ctx = egui::Context::default();
+        let mut app = Desktop::default();
+        app.open_demo_project(&ctx, Some(STOVE_VIEW.into()));
+        settle(&mut app, &ctx);
+        let project = app.projects.project.as_ref().unwrap();
+        let folder = project.folder().to_owned();
+        assert!(project.links_on());
+        assert_eq!(
+            app.datasets().filter(|open| open.file().is_some()).count(),
+            4
+        );
+        let shown = |app: &Desktop, dataset: &str| {
+            let project = app.projects.project.as_ref().unwrap();
+            let file = project.path_of(dataset).unwrap().canonicalize().unwrap();
+            app.open.file() == Some(file)
+        };
+        assert!(shown(&app, MONITORS) && !app.projects.shown);
+
+        // Open, it is shown, not made again.
+        app.open_demo_project(&ctx, Some(VILLAGE_VIEW.into()));
+        assert!(app.projects.made_demo.is_none());
+        settle(&mut app, &ctx);
+        assert!(shown(&app, VILLAGES));
+        app.open_demo_project(&ctx, None);
+        assert!(app.job.is_none() && app.projects.shown);
+        let project = app.projects.project.as_ref().unwrap();
+        assert_eq!(project.folder(), folder);
+
+        // Closed, the next is a new one, and the last stays as it was.
+        app.close_project(&ctx);
+        app.open_demo_project(&ctx, None);
+        settle(&mut app, &ctx);
+        let next = app.projects.project.as_ref().unwrap().folder().to_owned();
+        assert!(next != folder && folder.is_dir() && app.projects.shown);
+        drop(app);
+        for folder in [folder, next] {
+            std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+        }
     }
 
     /// A dataset file of one reading.

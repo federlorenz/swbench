@@ -12,6 +12,10 @@ Many of these need no **Link dataset** step. Put the datasets in a project, link
 | Get each village's mean PM2.5 | In a view of the villages, open **Columns**, set **Dataset** to the readings, tick `pm` and choose **Mean** |
 | See only the readings of wood-burning homes | Under **Filters**, set **Dataset** to the survey, choose `stove` and wood, and press **Filter all datasets** |
 
+To try them, open the demo project. Its view of the villages has the second example made.
+
+[[demo-project: Villages with their PM2.5]]
+
 The rest of this page is for rules that need more, such as the nearest visit, the last calibration or a formula.
 
 ## The three choices

@@ -67,6 +67,21 @@ In a view of either dataset, open **Link dataset** and choose it under **Project
 - Removing a dataset from the project removes its links; **Undo** brings both back.
 - Links and main links are steps under **History**. Where the circles are is not.
 
+## Trying it
+
+[[demo-project]]
+
+The demo project is a small invented cooking study: **Villages**, their **Households** with the stove each uses, nurses' **Visits** in two rounds, and the readings of **Monitors** in the kitchens. It opens linked, with **Links on**.
+
+1. On its map, click a line to see how two datasets match. Households to Villages is many to one: each village has four.
+2. Open a view of **Monitors** with **New → Full View**. Under **Filters**, set **Dataset** to **Villages**, choose `district`, untick **South** and press **Filter all datasets**. 1,104 of the 2,304 readings stay, 12 of the 24 households and 23 of the 47 visits. The map shows the counts too.
+3. The note above the table says that 48 readings have no match: their monitor was in H25, which is not among the households. Tick **Keep rows without a match** to see them.
+4. Remove the filter with its **×**, and open the project's view below: PM2.5 in Monitors, by the stove that Households gives.
+
+[[demo-project: PM2.5 by stove]]
+
+Each time it opens, the demo project is a new copy in a temporary folder, so change what you like. To keep one, copy its folder elsewhere before the system clears it away.
+
 ## Links on: filtering all datasets at once
 
 Once a project has a link, **Links off** stands beside its name, above the tabs. Click it to turn **Links on**. From then on a filter made on one dataset also filters those linked to it.

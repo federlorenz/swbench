@@ -88,6 +88,13 @@ impl Desktop {
         ) {
             self.open_demo(ctx, None);
         }
+        if button(
+            ui,
+            "Open demo project",
+            "Four small linked datasets of an invented cooking study.",
+        ) {
+            self.open_demo_project(ctx, None);
+        }
         if let Some(index) = chosen {
             self.new_dataset(ctx, index);
         }
@@ -289,6 +296,17 @@ impl Desktop {
                             .clicked()
                         {
                             self.open_demo(ctx, None);
+                            ui.close_menu();
+                        }
+                        if ui
+                            .add_enabled(self.job.is_none(), egui::Button::new("Open demo project"))
+                            .on_hover_text(
+                                "Four small datasets of an invented cooking study, linked, to \
+                                 try filters and plots across datasets with.",
+                            )
+                            .clicked()
+                        {
+                            self.open_demo_project(ctx, None);
                             ui.close_menu();
                         }
                         ui.separator();

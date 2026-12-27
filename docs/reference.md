@@ -45,7 +45,14 @@ figures from. The demo is unpacked into a folder of its
 own under the system's temporary folder and scanned there, so it opens
 the same wherever the app runs; it never needs saving, and **Save
 dataset** keeps a copy. It opens beside the datasets open; while it is
-open, a guide's button shows its view at once. The guides are Markdown files in `help/`, compiled into the
+open, a guide's button shows its view at once.
+
+**Help → Open demo project** makes a small project of four linked
+datasets, an invented cooking study, in a new folder under the system's
+temporary folder, and opens it. Its tables are in `demo/project/`. While it
+is open, the menu and the guides' buttons show it rather than make another.
+
+The guides are Markdown files in `help/`, compiled into the
 app; their figures in `help/figures/` are the demo's views as the app
 draws them, and a test checks that they still are. After changing the
 demo's views or how plots are drawn, draw them again with

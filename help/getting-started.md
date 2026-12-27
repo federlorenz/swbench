@@ -32,6 +32,10 @@ The app has a small demo built in: particle monitors logging PM2.5 and temperatu
 
 > The demo opens beside any dataset you have open. It never needs saving; **Dataset → Save dataset** keeps a copy if you want one. **Help → Open demo dataset** opens it without a particular view, and **Load view** lists all its views.
 
+For several datasets linked together, **Help → Open demo project** opens an invented cooking study: villages, their households, visits and monitors. **Projects** has steps to try on it.
+
+[[demo-project]]
+
 ## Steps, undo and history
 
 Every change to a view, from a filter to a plot's legend, is a **step**. Nothing changes the imported readings: a view is its steps applied to them, so you can always go back.
