@@ -35,6 +35,8 @@ Point it at a folder of logfiles from your loggers, or sign in to your ODK serve
 - **Columns from any dataset** in plots, aggregations, calculations and sorting, such as PM2.5 by each household's stove, or each village's mean over all its monitors. Where a row matches several, the app asks what to make of them.
 - **Views of the project** put several datasets together, and say when one of them has changed since you last checked.
 
+![The map of links in the demo project, filtered to the villages of one district: 3 of 6 villages, 12 of 24 households, 23 of 47 visits and 1104 of 2304 readings are kept](docs/map.png)
+
 **Plot and map**
 
 - **Line, scatter, box, bar, histogram, heatmap, paired and event plots**, with grouping, panels, reference lines and fully styleable text, colours and markers. Scatter plots fit lines and report bias, MAE and RMSE, with a Bland–Altman view; box plots can be violins; histograms can be exceedance curves or cumulative distributions.
@@ -49,7 +51,7 @@ Point it at a folder of logfiles from your loggers, or sign in to your ODK serve
 - **Export** tables as CSV or Parquet (with typed columns, for Python and R), and plots and figures as PNG or SVG. The command line redraws a paper's tables and figures from the dataset.
 - **Handles time zones properly**: each source keeps its own clock, and tables show source-local time or UTC.
 - **Works offline.** Your data stays in your files; the app goes online only when you ask it to, such as for a street map, an ODK server or an assistant.
-- **Built-in help and a demo dataset**, with an example of every plot type.
+- **Built-in help, a demo dataset** with an example of every plot type, **and a demo project** of four linked datasets.
 
 ## Download
 
@@ -63,7 +65,7 @@ Installers for Windows, macOS and Linux are on the [Releases page](https://githu
 
 ## Quick start
 
-1. Open the app and choose **Help → Open demo dataset** to explore with sample data, or
+1. Open the app and choose **Help → Open demo dataset** to explore with sample data, or **Help → Open demo project** for several linked datasets, or
 2. choose what to make a dataset from, on the first screen or under **Dataset → New dataset**: a folder of logfiles, a CSV or Excel file, or an ODK form, entity list or export.
 3. Check the sources and their metadata on the **Sources** tab.
 4. Use the **+** icon in the left sidebar to open a **Full** or **Simplified** view of the readings, then shape the table.

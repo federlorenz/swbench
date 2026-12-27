@@ -3,6 +3,8 @@
 //! monitor, with saved views and combined figures that the help pages open
 //! and draw their figures from.
 
+pub mod project;
+
 use crate::{
     combined::{
         FigureEdit, FigureHistory, FigureLegend, FigureMode, FigureOptions, FigurePart, PartLabels,

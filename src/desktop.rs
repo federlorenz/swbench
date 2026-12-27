@@ -730,6 +730,8 @@ enum Finished {
     ),
     Opened(Document, Box<Revision>, Option<project::ProjectWorkspace>),
     /// A project's datasets, each opened or why not.
+    /// The demo project, made in this folder.
+    DemoProject(PathBuf),
     ProjectOpened(Vec<project_view::OpenedDataset>),
     /// A project's datasets were copied into its folder.
     ProjectCollected(crate::projects::Collected),
@@ -1583,6 +1585,7 @@ impl Desktop {
                 }
                 self.open.tab = Tab::Sources;
             }
+            Ok(Finished::DemoProject(folder)) => self.projects.made_demo = Some(folder),
             Ok(Finished::ProjectOpened(datasets)) => self.finish_opening_project(datasets),
             Ok(Finished::ProjectCollected(collected)) => self.finish_collecting(collected),
             Ok(Finished::Opened(doc, revision, workspace)) => {
@@ -2138,6 +2141,7 @@ impl eframe::App for Desktop {
             self.after_save = None;
         }
         self.reopen_project_datasets(ctx);
+        self.open_made_demo_project(ctx);
         self.open_waiting_view(ctx);
         if let Some(action) = self.resume.take() {
             self.proceed(ctx, action);
@@ -2310,6 +2314,9 @@ impl Desktop {
         match action {
             Some(help::Action::OpenDemo(view)) => {
                 self.open_demo(ctx, (!view.is_empty()).then_some(view));
+            }
+            Some(help::Action::OpenDemoProject(view)) => {
+                self.open_demo_project(ctx, (!view.is_empty()).then_some(view));
             }
             Some(help::Action::ImportDemo(file)) => {
                 match crate::demo::import_file(&crate::demo::folder(), &file) {

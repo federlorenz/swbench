@@ -5,9 +5,10 @@
 //! The subset: `#`, `##` and `###` headings; paragraphs; `- ` bullets and
 //! `1. ` numbered items (indented lines continue them); `> ` tips; a figure
 //! on a line of its own, `![Caption](name.png)`; a button that opens the
-//! demo at a view, `[[demo: View name]]`; a button that opens **Import CSV
-//! or Excel…** with one of the demo's files, `[[import: file.csv]]`; and,
-//! within text, `**strong**` and `` `code` ``.
+//! demo at a view, `[[demo: View name]]`; one that opens the demo project,
+//! at one of its views if named, `[[demo-project: View name]]`; one that
+//! opens **Import CSV or Excel…** with one of the demo's files,
+//! `[[import: file.csv]]`; and, within text, `**strong**` and `` `code` ``.
 
 use eframe::egui;
 
@@ -178,6 +179,8 @@ pub(super) enum Block {
         file: String,
     },
     Demo(String),
+    /// Opens the demo project, at this view unless it is empty.
+    DemoProject(String),
     /// A button opening **Import CSV or Excel…** with a demo file.
     Import(String),
     /// Lines between ``` fences, shown as they are in a fixed-width font.
@@ -266,6 +269,8 @@ pub(super) fn parse(text: &str) -> Vec<Block> {
             }
         } else if let Some(view) = demo(trimmed) {
             Block::Demo(view.into())
+        } else if let Some(view) = demo_project(trimmed) {
+            Block::DemoProject(view.into())
         } else if let Some(file) = import(trimmed) {
             Block::Import(file.into())
         } else {
@@ -285,6 +290,7 @@ fn is_block_start(line: &str) -> bool {
         || numbered(line).is_some()
         || figure(line).is_some()
         || demo(line).is_some()
+        || demo_project(line).is_some()
         || import(line).is_some()
 }
 
@@ -309,6 +315,11 @@ fn figure(line: &str) -> Option<(&str, &str)> {
 
 fn demo(line: &str) -> Option<&str> {
     Some(line.strip_prefix("[[demo:")?.strip_suffix("]]")?.trim())
+}
+
+fn demo_project(line: &str) -> Option<&str> {
+    let view = line.strip_prefix("[[demo-project")?.strip_suffix("]]")?;
+    Some(view.trim_start_matches(':').trim())
 }
 
 fn import(line: &str) -> Option<&str> {
@@ -386,6 +397,8 @@ fn rich(ui: &egui::Ui, text: &str, style: egui::TextStyle) -> egui::text::Layout
 /// What a page asks the app to do.
 pub(super) enum Action {
     OpenDemo(String),
+    /// Open the demo project, at this view unless it is empty.
+    OpenDemoProject(String),
     /// Open **Import CSV or Excel…** with one of the demo's files.
     ImportDemo(String),
 }
@@ -470,6 +483,24 @@ pub(super) fn show(ui: &mut egui::Ui, text: &str) -> Option<Action> {
                     .clicked()
                 {
                     action = Some(Action::OpenDemo(view));
+                }
+                ui.add_space(6.0);
+            }
+            Block::DemoProject(view) => {
+                let text = if view.is_empty() {
+                    "▶ Open the demo project".to_owned()
+                } else {
+                    format!("▶ Open in the demo project: {view}")
+                };
+                if ui
+                    .button(text)
+                    .on_hover_text(
+                        "Four small linked datasets of an invented cooking study, as a new copy \
+                         to try things in.",
+                    )
+                    .clicked()
+                {
+                    action = Some(Action::OpenDemoProject(view));
                 }
                 ui.add_space(6.0);
             }
@@ -606,6 +637,7 @@ mod tests {
             "# Title\n\nFirst line\nsecond line.\n\n- One\n  continued\n- Two\n\
              1. Step one\n2. Step two\n> A tip\n> on two lines\n\
              ![A figure](pm25-by-site.png)\n[[demo: Help: PM2.5 by site]]\n\
+             [[demo-project]]\n[[demo-project: Mean]]\n\
              | Home | PM |\n|---|---:|\n| *H1* | 40 |\n\
              Before code\n```json\n{\n  \"a\": 1\n\n}\n```\n## Next\n",
         );
@@ -624,6 +656,8 @@ mod tests {
                     file: "pm25-by-site.png".into(),
                 },
                 Block::Demo("Help: PM2.5 by site".into()),
+                Block::DemoProject(String::new()),
+                Block::DemoProject("Mean".into()),
                 Block::Table(Table {
                     rows: vec![
                         vec!["Home".into(), "PM".into()],
@@ -707,6 +741,11 @@ mod tests {
                     }
                     Block::Demo(view) => {
                         assert!(views.contains(&view.as_str()), "{}: {view}", page.title)
+                    }
+                    Block::DemoProject(view) => {
+                        use crate::demo::project::{STOVE_VIEW, VILLAGE_VIEW};
+                        let known = ["", STOVE_VIEW, VILLAGE_VIEW].contains(&view.as_str());
+                        assert!(known, "{}: {view}", page.title);
                     }
                     Block::Import(file) => assert!(
                         crate::demo::IMPORTS.iter().any(|(name, _)| *name == file),
