@@ -377,7 +377,11 @@ pub fn ask_for_steps(
             Err(error) => (Some(format!("{error:#}")), None),
             Ok(reply) => {
                 let checked = check(history, revision, &steps_for(history, &reply));
-                (checked.problems(), Some((reply, checked)))
+                let shared = links.count_shared(&reply.shared).err();
+                let shared = shared.map(|error| format!("{error:#}"));
+                let problems: Vec<_> = checked.problems().into_iter().chain(shared).collect();
+                let problems = (!problems.is_empty()).then(|| problems.join("\n"));
+                (problems, Some((reply, checked)))
             }
         },
         correction,

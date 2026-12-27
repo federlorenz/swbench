@@ -4,6 +4,7 @@ use sensor_workbench::{
     assistant::{
         self,
         links::{several_in_words, AssistantLinks, Further, Offers},
+        sharing::{Here, SharedChange, SharingOffer},
         PromptStyle,
     },
     dataset::{Condition, Value},
@@ -222,4 +223,131 @@ fn an_assistant_uses_links_through_other_datasets() {
         "columns":[{"column":"pm25"}],"several":{"smallest":{"of":"other.pm25"}}}]"#;
     let error = format!("{:#}", ask(VILLAGES, MONITORS, back, reply).1.unwrap_err());
     assert!(error.contains("can't decide between matches"), "{error}");
+}
+
+/// An assistant proposes shared filters apart from the view's steps, and
+/// those that keep nothing are found out.
+#[test]
+fn an_assistant_proposes_shared_filters() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = Project::open(&create_in(temp.path()).unwrap()).unwrap();
+    let file = |name: &str| project.path_of(name).unwrap();
+    let (document, revision, _workspace) = project::open(&file(MONITORS)).unwrap();
+    let history = TableHistory::new(TableLayout::Full);
+    let filter = |value: &str| OwnedFilter {
+        field: "district".into(),
+        condition: Condition::Eq(Value::Text(value.into())),
+    };
+    let offer = SharingOffer {
+        on: true,
+        datasets: [MONITORS, HOUSEHOLDS, VILLAGES]
+            .map(|name| (name.to_owned(), file(name)))
+            .into(),
+        hindered: vec![(VISITS.into(), "the user is to choose".into())],
+        filters: vec![(VILLAGES.into(), filter("South"))],
+        here: Here::Kept {
+            shown: 1152,
+            rows: 2304,
+        },
+    };
+    let read = |offer: &SharingOffer, sees: bool| {
+        let offers = Offers {
+            sharing: Some(offer.clone()),
+            ..Offers::default()
+        };
+        AssistantLinks::read(&document.workspace, &offers, sees)
+    };
+    let prompt = |links: &AssistantLinks| {
+        assistant::prompt_with(&revision, &history, "North", PromptStyle::Full, links).unwrap()
+    };
+    let links = read(&offer, true);
+    let text = prompt(&links);
+    for expected in [
+        "1. Villages: district is South\nThey keep 1152 of the 2304 rows",
+        "- Monitors, this view's dataset: ",
+        "- Villages: ",
+        "`district` (text)",
+        "- Visits: not yet, as the user is to choose.\n",
+        "\"const\":\"filter_all\"",
+        "\"const\":\"remove_shared_filter\"",
+    ] {
+        assert!(text.contains(expected), "{expected}\n{text}");
+    }
+
+    let step = |dataset: &str, field: &str, value: &str| {
+        format!(
+            r#"{{"operation":"filter_all","dataset":"{dataset}","filter":{{"field":"{field}",
+            "condition":{{"Eq":{{"Text":"{value}"}}}}}}}}"#
+        )
+    };
+    let parse = |links: &AssistantLinks, steps: &[String]| {
+        assistant::parse_reply_with(&format!("[{}]", steps.join(",")), links)
+    };
+    let remove =
+        |number: usize| format!(r#"{{"operation":"remove_shared_filter","number":{number}}}"#);
+    let info = r#"{"operation":"info","text":"North"}"#.to_owned();
+    let steps = [step(VILLAGES, "district", "North"), info, remove(1)];
+    let reply = parse(&links, &steps).unwrap();
+    // The view's own steps stay beside what they were given as.
+    assert_eq!((reply.steps.len(), reply.given.len()), (1, 1));
+    assert_eq!(reply.given[0]["operation"], "info");
+    let changes = [
+        SharedChange::Add {
+            dataset: VILLAGES.into(),
+            filter: filter("North"),
+        },
+        SharedChange::Remove {
+            dataset: VILLAGES.into(),
+            filter: filter("South"),
+        },
+    ];
+    assert_eq!(reply.shared, changes);
+    let counted = links.count_shared(&reply.shared).unwrap();
+    let kept = counted[0].as_ref().unwrap();
+    assert!(
+        kept.starts_with("It keeps 3 of the 6 rows of Villages"),
+        "{kept}"
+    );
+    assert_eq!(counted[1], None);
+
+    // A value written another way keeps nothing; one of another type does
+    // not fit. Neither says what is in the data, or where it is.
+    let number = step(VILLAGES, "people", "many");
+    for (step, says) in [
+        (step(VILLAGES, "district", "north"), "keeps no rows"),
+        (number, "does not fit"),
+    ] {
+        let reply = parse(&links, &[step]).unwrap();
+        let error = links.count_shared(&reply.shared).unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.contains(says), "{error}");
+        let place = temp.path().to_str().unwrap();
+        assert!(
+            !error.contains(place) && !error.contains("North"),
+            "{error}"
+        );
+    }
+    for (step, says) in [
+        (step(VISITS, "hhid", "H01"), "no shared filter can go on"),
+        (step(VILLAGES, "stove", "wood"), "has no column"),
+        (step(VILLAGES, "district", "South"), "in use already"),
+        (remove(2), "there is no shared filter 2"),
+        (remove(0), "there is no shared filter 0"),
+    ] {
+        let error = format!("{:#}", parse(&links, &[step]).unwrap_err());
+        assert!(error.contains(says), "{error}");
+    }
+
+    // Where its steps are not seen first, or links are off, it can only know.
+    let unseen = read(&offer, false);
+    let text = prompt(&unseen);
+    assert!(text.contains("They keep 1152 of the 2304 rows"));
+    assert!(!text.contains("filter_all"));
+    assert!(parse(&unseen, &[remove(1)]).is_err());
+    let off = SharingOffer { on: false, ..offer };
+    let off = read(&off, true);
+    let text = prompt(&off);
+    assert!(!text.contains("filter_all") && text.contains("links are off"));
+    let error = parse(&off, &[remove(1)]).unwrap_err().to_string();
+    assert!(error.contains("links are off"), "{error}");
 }

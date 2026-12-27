@@ -2,10 +2,13 @@
 //! made and checked once for their views to use.
 use super::link_rule::{show_counts, LinkOffers, RuleForm, Sides, Task};
 use super::project_map::{self, same_two, Main, MapAct, Node, Pair, ProjectMap};
-use super::shared_filters::{hops, show_hindrance, Hindrance, SharedFilters};
+use super::shared_filters::{hops, show_hindrance, Hindrance, SharedFilters, Standing};
 use super::*;
 use crate::{
-    assistant::links::{Further, Offers},
+    assistant::{
+        links::{Further, Offers},
+        sharing::{Here, SharedChange, SharingOffer},
+    },
     linked::{self, LinkCounts, Linkable, Several},
     projects::{Project, ProjectLink, ProjectStep},
 };
@@ -92,6 +95,7 @@ impl Desktop {
             return (offers, hindrances);
         };
         let pairs = project_map::pairs_of(project);
+        offers.sharing = self.sharing_offer(project, &pairs, &own);
         for dataset in project.datasets() {
             let name = &dataset.name;
             let both = [own.clone(), name.clone()];
@@ -114,6 +118,80 @@ impl Desktop {
             }
         }
         (offers, hindrances)
+    }
+
+    /// The project's shared filters for an assistant, with the datasets that
+    /// others could go on and reach `own`.
+    fn sharing_offer(
+        &self,
+        project: &Project,
+        pairs: &[project_map::Pair<'_>],
+        own: &str,
+    ) -> Option<SharingOffer> {
+        if project.links().is_empty() {
+            return None;
+        }
+        let mut offer = SharingOffer {
+            on: project.links_on(),
+            datasets: vec![(own.to_owned(), project.path_of(own)?)],
+            filters: project.shared_filters().to_vec(),
+            here: match self.projects.shared.standing(own) {
+                None => Here::Apart,
+                Some(Standing::Working | Standing::Hindered(Hindrance::Looking)) => Here::Unknown,
+                Some(Standing::Hindered(_) | Standing::Failed(_)) => Here::NotApplied,
+                Some(Standing::Done(shared)) => Here::Kept {
+                    shown: shared.shown,
+                    rows: shared.rows,
+                },
+            },
+            ..SharingOffer::default()
+        };
+        let others = project.datasets().iter().map(|dataset| &dataset.name);
+        for name in others.filter(|name| *name != own) {
+            match hops(project, &self.projects.links.map, pairs, name, own) {
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    let file = project.path_of(name);
+                    offer.datasets.extend(file.map(|file| (name.clone(), file)));
+                }
+                Err(hindrance) => offer.hindered.push((name.clone(), hindrance.to_string())),
+            }
+        }
+        Some(offer)
+    }
+
+    /// Make the changes to the shared filters that an assistant proposed and
+    /// the user agreed to. One to remove that is gone already is left.
+    pub(super) fn share_filters(&mut self, changes: Vec<SharedChange>) {
+        let count = changes.len();
+        for change in changes {
+            let step = match change {
+                SharedChange::Add { dataset, filter } => {
+                    Some(ProjectStep::AddSharedFilter { dataset, filter })
+                }
+                SharedChange::Remove { dataset, filter } => {
+                    let project = self.projects.project.as_ref();
+                    let mut filters = project.into_iter().flat_map(Project::shared_filters);
+                    filters
+                        .position(|(of, active)| *of == dataset && *active == filter)
+                        .map(|index| ProjectStep::RemoveSharedFilter { index })
+                }
+            };
+            if let Some(step) = step {
+                self.make_project_step(step);
+                if self.error {
+                    return;
+                }
+            }
+        }
+        self.open.table_controls.shared_proposal_made();
+        self.status = match count {
+            1 => "Changed the project's shared filters. Undo it on the project's screen.".into(),
+            _ => format!(
+                "Made {count} changes to the project's shared filters. Undo them on the \
+                 project's screen."
+            ),
+        };
     }
 
     /// Whether an assistant can be asked for steps now, so that the ways to

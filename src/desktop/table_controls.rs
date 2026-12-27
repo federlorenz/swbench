@@ -213,6 +213,11 @@ struct InfoForm {
 }
 
 impl Controls {
+    /// The shared filters that an assistant's reply proposed are in use.
+    pub(super) fn shared_proposal_made(&mut self) {
+        self.assistant.shared();
+    }
+
     pub(super) fn shows_assistant(&self) -> bool {
         self.section == Some(Section::Assistant)
     }
@@ -2293,6 +2298,10 @@ impl Desktop {
                 if let Err(error) = self.apply_proposal(view, steps) {
                     self.show_error(error);
                 }
+                return;
+            }
+            Some(assistant_form::Outcome::Share(changes)) => {
+                self.share_filters(changes);
                 return;
             }
             Some(assistant_form::Outcome::StartLocal(model)) => {

@@ -1053,6 +1053,11 @@ mod tests {
         use crate::demo::project::{
             HOUSEHOLDS, MONITORS, STOVE_VIEW, VILLAGES, VILLAGE_VIEW, VISITS,
         };
+        use crate::{
+            assistant::sharing::{Here, SharedChange},
+            dataset::{Condition, Value},
+            table_view::OwnedFilter,
+        };
         fn settle(app: &mut Desktop, ctx: &egui::Context) {
             wait(app);
             app.open_made_demo_project(ctx);
@@ -1127,6 +1132,47 @@ mod tests {
             through: vec![HOUSEHOLDS.into()],
         });
         assert_eq!(through(&app), (Some(HOUSEHOLDS.into()), Vec::new()));
+
+        // It knows the shared filters, and changes them only as agreed.
+        let offer = |app: &Desktop| app.assistant_offers().0.sharing.unwrap();
+        let first = offer(&app);
+        let names: Vec<_> = first
+            .datasets
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(names[0], MONITORS);
+        assert_eq!(names.len(), 4);
+        assert!(first.on && first.filters.is_empty() && first.here == Here::Apart);
+        let north = OwnedFilter {
+            field: "district".into(),
+            condition: Condition::Eq(Value::Text("North".into())),
+        };
+        app.share_filters(vec![SharedChange::Add {
+            dataset: VILLAGES.into(),
+            filter: north.clone(),
+        }]);
+        assert!(!app.error, "{}", app.status);
+        let started = std::time::Instant::now();
+        let kept = Here::Kept {
+            shown: 1104,
+            rows: 2304,
+        };
+        while offer(&app).here != kept {
+            assert!(started.elapsed().as_secs() < 60, "{:?}", offer(&app).here);
+            app.follow_shared_filters(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(offer(&app).filters, [(VILLAGES.to_owned(), north.clone())]);
+        let remove = SharedChange::Remove {
+            dataset: VILLAGES.into(),
+            filter: north,
+        };
+        app.share_filters(vec![remove.clone()]);
+        assert!(offer(&app).filters.is_empty());
+        // One that is gone already is left.
+        app.share_filters(vec![remove]);
+        assert!(!app.error);
 
         // Closed, the next is a new one, and the last stays as it was.
         app.close_project(&ctx);
