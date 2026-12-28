@@ -64,6 +64,27 @@ const DATASETS: [(&str, &str, [f32; 2]); 4] = [
     ),
 ];
 
+/// What is said of each dataset, in its info text.
+fn about(dataset: &str) -> &'static str {
+    match dataset {
+        VILLAGES => "The six villages of an invented cooking study, one row each.",
+        HOUSEHOLDS => {
+            "The 24 households taking part, four in each village, one row each, with the stove \
+             they mostly cook on. The study asks whether the stove changes the PM2.5 in the \
+             kitchen."
+        }
+        VISITS => {
+            "The nurses' visits to the households, one row each, in two rounds: March and May \
+             2026. H07 was not visited in round 2."
+        }
+        _ => {
+            "PM2.5 (µg/m³) and carbon monoxide (ppm) in the kitchens, every 30 minutes for a day \
+             in each round. H12 had no monitor in round 2, and one monitor was in H25, which is \
+             not among the households."
+        }
+    }
+}
+
 /// Its links: name, from, to and the columns they match by.
 const LINKS: [(&str, &str, &str, &[&str]); 4] = [
     ("village of household", HOUSEHOLDS, VILLAGES, &["village"]),
@@ -139,7 +160,8 @@ fn import(name: &str, table: &str, file: &Path) -> Result<()> {
     plan.unprefixed = true;
     let cache = temp.path().join("cache");
     let revision = table_import::import(&plan, &cache, &cancel)?;
-    let document = Document::new(cache.canonicalize()?, revision.id.clone());
+    let mut document = Document::new(cache.canonicalize()?, revision.id.clone());
+    document.set_info(about(name));
     project::save(file, &document, &revision)?;
     Ok(())
 }

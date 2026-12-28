@@ -117,4 +117,21 @@ A planned view can start from another view, taking its steps first: one of the d
 
 In a project, planned views can use its links too. Their steps are applied without showing them to you first, so where a link does not say what to do with a row that matches several, the assistant leaves that to you: the view shows a message instead of its table if there are such rows. Undo its steps, and link again under **Link dataset** with your choice. For views of the first dataset of a link, you can avoid that by choosing in the project's link before planning.
 
+## Planning views of a whole project
+
+In a project, the window's **Plan views of** has a second choice, **The whole project**. **Plan views…**, under **Views** on the project's screen, opens it there. It plans views of any of the project's datasets, such as for *an overview of the whole study* or *does the stove change the PM2.5, and is it the same in both districts*.
+
+[[demo-project]]
+
+- Each planned view says whose rows it starts from, under **Rows of**, and its request says which link to use for the columns of another dataset. You can change both.
+- **Make views** makes the ticked ones in turn and keeps each in the project. **Add views** keeps them with only their info text, and their requests wait in their **Assistant** sections: use it with a chat assistant, or to go one view at a time.
+- They are listed under **Views** on the project's screen. **Open** the ones to look at, and **Remove** those you do not want. **Undo** there takes them back one at a time.
+- Views of readings can bring in what the readings belong to, such as the stove of their household. The other way around, a row matches several, and the assistant leaves that to you, as above.
+- Describe each dataset in its own **Info** tab: all of them are read. The window says which have no description.
+- The datasets are used as they are open, or from their files if they are closed.
+
+The project's prompt has the same for each of its datasets, with the links between them, how many rows match, the shared filters in use, and the project's views. Views of a dataset that are not in the project are left out.
+
+## What a plan's prompt holds
+
 The plan's prompt describes the dataset's info text, its sources and time range, the columns of the Full and Simplified Views, and its open and saved table views with their steps and info, and the links it can use in a project with the shared filters in use, never its readings. It can't propose shared filters, as its steps are applied without showing them to you first.

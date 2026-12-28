@@ -214,16 +214,16 @@ impl Desktop {
                             }
                             if ui
                                 .add_enabled(
-                                    self.open.document.is_some(),
+                                    self.can_plan(),
                                     egui::Button::new("Analysis assistant…"),
                                 )
                                 .on_hover_text(
                                     "Ask which views would answer a question about the \
-                                     whole dataset",
+                                     whole dataset, or project",
                                 )
                                 .clicked()
                             {
-                                self.open.analysis.open = true;
+                                self.open_analysis(self.project_shown());
                                 ui.close_menu();
                             }
                             if ui

@@ -400,6 +400,7 @@ fn a_plans_views_are_made_in_order_each_from_its_own_request() -> anyhow::Result
     };
     let planned = |name: &str, start_from: Option<&str>, request: &str| PlannedView {
         name: name.into(),
+        dataset: None,
         layout: Some(PlanLayout::Full),
         start_from: start_from.map(Into::into),
         info: format!("About {name}."),

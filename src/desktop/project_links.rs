@@ -58,44 +58,36 @@ impl Desktop {
             .iter()
             .filter_map(|dataset| Some((self.dataset_title(dataset), dataset.file()?)))
             .collect();
-        let mut links = Vec::new();
-        if let Some(project) = &self.projects.project {
-            let shown = self
-                .open
-                .file()
-                .and_then(|file| Some(project.dataset_of(&file)?.name.clone()));
-            for (name, link) in project.links() {
-                let mut offer = |rule: ProjectLink| {
-                    if let Some(path) = project.path_of(&rule.to) {
-                        let path = path.canonicalize().unwrap_or(path);
-                        links.push((format!("{name}, to {}", rule.to), path, rule));
-                    }
-                };
-                if shown.as_ref() == Some(&link.from) {
-                    offer(link.clone());
-                } else if shown.as_ref() == Some(&link.to) {
-                    offer(link.reversed());
-                }
-            }
+        let own = self.project_name_of(&self.open);
+        let links = self.projects.project.as_ref().zip(own);
+        let links = links.map(|(project, own)| links_of(project, &own));
+        LinkOffers {
+            open,
+            links: links.unwrap_or_default(),
         }
-        LinkOffers { open, links }
     }
 
     /// What an assistant can use in the dataset shown: the project's links
     /// of it, and the datasets linked to it through others, by the ways that
     /// shared filters go. Also returns what is in the way of those.
     pub(super) fn assistant_offers(&self) -> (Offers, Vec<Hindrance>) {
+        let own = self.project_name_of(&self.open);
+        match (&self.projects.project, own) {
+            (Some(project), Some(own)) => self.offers_in(project, &own),
+            _ => (Offers::default(), Vec::new()),
+        }
+    }
+
+    /// As [`Self::assistant_offers`], in the project's dataset `own`.
+    pub(super) fn offers_in(&self, project: &Project, own: &str) -> (Offers, Vec<Hindrance>) {
+        let own = own.to_owned();
+        let pairs = project_map::pairs_of(project);
         let mut offers = Offers {
-            links: self.link_offers().links,
+            links: links_of(project, &own),
+            sharing: self.sharing_offer(project, &pairs, &own),
             ..Offers::default()
         };
         let mut hindrances = Vec::new();
-        let own = self.project_name_of(&self.open);
-        let (Some(project), Some(own)) = (&self.projects.project, own) else {
-            return (offers, hindrances);
-        };
-        let pairs = project_map::pairs_of(project);
-        offers.sharing = self.sharing_offer(project, &pairs, &own);
         for dataset in project.datasets() {
             let name = &dataset.name;
             let both = [own.clone(), name.clone()];
@@ -197,8 +189,30 @@ impl Desktop {
     /// Whether an assistant can be asked for steps now, so that the ways to
     /// further datasets are wanted.
     pub(super) fn asks_assistant(&self) -> bool {
-        self.open.analysis.open || self.open.table_controls.shows_assistant()
+        self.open.analysis.open
+            || self.projects.analysis.open
+            || self.open.table_controls.shows_assistant()
     }
+}
+
+/// The project's links of its dataset `own`: what to call each, the other
+/// dataset's file, and the rule from `own`'s side.
+fn links_of(project: &Project, own: &str) -> Vec<(String, PathBuf, ProjectLink)> {
+    let mut links = Vec::new();
+    for (name, link) in project.links() {
+        let rule = if link.from == own {
+            link.clone()
+        } else if link.to == own {
+            link.reversed()
+        } else {
+            continue;
+        };
+        if let Some(path) = project.path_of(&rule.to) {
+            let path = path.canonicalize().unwrap_or(path);
+            links.push((format!("{name}, to {}", rule.to), path, rule));
+        }
+    }
+    links
 }
 
 /// Says which linked datasets an assistant can't use until the user chooses

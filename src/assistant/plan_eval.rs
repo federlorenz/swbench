@@ -722,6 +722,7 @@ mod tests {
     fn planned(name: &str, request: &str) -> PlannedView {
         PlannedView {
             name: name.into(),
+            dataset: None,
             layout: Some(PlanLayout::Full),
             start_from: None,
             info: "i".into(),

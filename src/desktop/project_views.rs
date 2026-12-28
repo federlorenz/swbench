@@ -229,6 +229,15 @@ impl Desktop {
         })
     }
 
+    /// Add a new view to the project, its datasets checked as they are now.
+    pub(super) fn add_view(&mut self, name: &str, mut view: ProjectView) -> Result<()> {
+        view.used = self.used_by(&view, &[]);
+        self.push_view_step(ProjectStep::SetView {
+            name: name.to_owned(),
+            view,
+        })
+    }
+
     fn push_view_step(&mut self, step: ProjectStep) -> Result<()> {
         let project = self.projects.project.as_mut();
         project.context("No project is open")?.push(step)?;
@@ -377,6 +386,10 @@ impl Desktop {
                 name: name.to_owned(),
                 to: to.to_owned(),
             })?;
+        if let Some(request) = self.projects.planned_requests.remove(name) {
+            let requests = &mut self.projects.planned_requests;
+            requests.insert(to.to_owned(), request);
+        }
         for dataset in std::iter::once(&mut self.open).chain(&mut self.others) {
             for (&view, open) in &mut dataset.project_views {
                 if open == name {
@@ -484,6 +497,9 @@ impl Desktop {
         let plotted = plots(&applied.history);
         let id = document.add_named_table(name, applied.history)?;
         self.open.project_views.insert(id, name.to_owned());
+        if let Some(request) = self.projects.planned_requests.remove(name) {
+            self.open.planned_requests.insert(id, request);
+        }
         if plotted {
             self.open.view_displays.insert(id, ViewDisplay::Plot);
         }

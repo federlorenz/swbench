@@ -30,6 +30,11 @@ pub(super) struct ProjectState {
     demo: Option<(PathBuf, Option<String>)>,
     /// The folder of one just made, to open.
     pub(super) made_demo: Option<PathBuf>,
+    /// The Analysis assistant's window, about the whole project.
+    pub(super) analysis: analysis_window::AnalysisWindow,
+    /// The requests of planned views without all their steps, by name, for
+    /// their Assistant section once they are open.
+    pub(super) planned_requests: BTreeMap<String, String>,
     pub(super) versions: crate::project_versions::Versions,
     /// What changed in the datasets of each view, by its name, and when
     /// that was last looked at.
@@ -78,6 +83,8 @@ enum Act {
     Rename(Named, String),
     RenameView(String, String),
     View(project_views::ViewAct),
+    /// Ask an assistant which views to make.
+    Plan,
     StopRenaming,
 }
 
@@ -315,6 +322,8 @@ impl Desktop {
             self.status = format!("Closed the project {}.", project_name(&self.projects));
             self.error = false;
             self.projects.project = None;
+            self.projects.analysis = Default::default();
+            self.projects.planned_requests.clear();
             self.projects.shown = false;
             self.projects.renaming = None;
             self.projects.links = Default::default();
@@ -726,6 +735,10 @@ impl Desktop {
                 ctx.memory_mut(|memory| memory.request_focus(egui::Id::new(RENAME_FIELD)));
                 return;
             }
+            Act::Plan => {
+                self.open_analysis(true);
+                return;
+            }
             Act::StopRenaming => {
                 self.projects.renaming = None;
                 return;
@@ -997,9 +1010,23 @@ fn show_project(
         ui.add_space(6.0);
     }
     ui.add_space(6.0);
-    if let Some(new) = project_views::new_view(ui, project) {
-        act = Some(Act::View(new));
-    }
+    ui.horizontal(|ui| {
+        if let Some(new) = project_views::new_view(ui, project) {
+            act = Some(Act::View(new));
+        }
+        if ui
+            .add_enabled(
+                !project.datasets().is_empty(),
+                egui::Button::new("Plan views…"),
+            )
+            .on_hover_text(
+                "Ask an assistant which views would answer a question about the whole project",
+            )
+            .clicked()
+        {
+            act = Some(Act::Plan);
+        }
+    });
 
     ui.add_space(12.0);
     ui.separator();
