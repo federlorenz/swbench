@@ -2089,7 +2089,8 @@ the windows use, and the time counts from opening the saved dataset to having
 the first rows, the drawn plot or the file.
 
 ```bash
-cargo build --locked --release -p swbench --example scale_bench -p sensor-workbench
+cargo build --locked --release -p swbench
+cargo build --locked --release --example scale_bench
 python3 examples/scale_bench.py FOLDER 1 10 50 100
 ```
 

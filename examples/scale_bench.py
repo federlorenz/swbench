@@ -1,12 +1,14 @@
 """Time the app's work on simulated air-quality logs of 1 to 100 million rows.
 
-    cargo build --locked --release -p swbench --example scale_bench
+    cargo build --locked --release -p swbench
+    cargo build --locked --release --example scale_bench
     python3 examples/scale_bench.py FOLDER [ROWS_IN_MILLIONS ...]
 
 Each operation runs in a process of its own, so that its memory is its own,
 and is stopped after 15 minutes or above a share of the computer's memory.
 Results go to FOLDER/results.csv, one line each, as they come. 100 million
-rows need about 25 GB of disk, most of it for the CSV export. Peak memory is measured on Linux only.
+rows need about 25 GB of disk, most of it for the CSV export. Peak memory is
+measured on Linux only.
 """
 
 import csv
