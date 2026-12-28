@@ -371,13 +371,12 @@ fn readings_table(settings: &CoverageSettings) -> Result<TableHistory> {
     Ok(history)
 }
 
-/// Each row's group values and its readings and completeness, by an
-/// aggregation of the readings by monitor (and window).
+/// Each monitor's group values and its completeness, by an aggregation of
+/// the readings by monitor.
 fn aggregate(
     workspace: &Path,
     revision: &Revision,
     settings: &CoverageSettings,
-    time: Option<TimeBin>,
 ) -> Result<Vec<Vec<Value>>> {
     let mut history = readings_table(settings)?;
     let mut group_by = vec![IDENTIFIER.to_owned()];
@@ -388,8 +387,8 @@ fn aggregate(
             time_basis: settings.time_basis,
             group_by,
             values: vec![settings.counted().to_owned()],
-            statistics: vec![Statistic::Count, Statistic::Completeness],
-            time,
+            statistics: vec![Statistic::Completeness],
+            time: None,
             calendar: None,
             completeness: None,
             events: None,
@@ -442,36 +441,14 @@ pub fn compute(
     let labels = settings.label_by.len();
     let local = revision.has_local_time() && settings.time_basis == TimeBasis::SourceLocal;
     let expectation = Expectation::new(revision, &[settings.counted().to_owned()]);
-    // Over each monitor's span: its readings and completeness, and which
-    // monitors the filter keeps.
-    let overall = aggregate(workspace, revision, settings, None)?;
-    // Window by window, keyed by monitor and window start.
-    let mut by_window: BTreeMap<(String, i64), (i64, Option<f64>)> = BTreeMap::new();
-    for row in aggregate(workspace, revision, settings, Some(bin.clone()))? {
-        let Value::Timestamp(start) = row[1 + labels] else {
-            continue;
-        };
-        let count = number(&row[2 + labels]).unwrap_or(0.0) as i64;
-        by_window.insert((text(&row[0]), start), (count, number(&row[3 + labels])));
-    }
+    // Each monitor's completeness over its span, and which monitors the
+    // filter keeps.
+    let overall = aggregate(workspace, revision, settings)?;
     let width = bin.width_ms();
-    // Under the two-level rule, each inner window's completeness.
     let inner_width = settings.inner().width_ms();
-    let mut by_inner: BTreeMap<(String, i64), f64> = BTreeMap::new();
-    if settings.two_level {
-        for row in aggregate(workspace, revision, settings, Some(settings.inner()))? {
-            let Value::Timestamp(start) = row[1 + labels] else {
-                continue;
-            };
-            if let Some(percent) = number(&row[3 + labels]) {
-                by_inner.insert((text(&row[0]), start), percent);
-            }
-        }
-    }
     struct Found {
         identifier: String,
         label: String,
-        readings: i64,
         percent: Option<f64>,
         span: (i64, i64),
         cadence: Option<(i64, CadenceOrigin)>,
@@ -519,8 +496,7 @@ pub fn compute(
                 label
             },
             identifier,
-            readings: number(&row[1 + labels]).unwrap_or(0.0) as i64,
-            percent: number(&row[2 + labels]),
+            percent: number(&row[1 + labels]),
             span,
             cadence,
         });
@@ -542,28 +518,23 @@ pub fn compute(
         .iter()
         .map(|monitor| monitor.identifier.as_str())
         .collect();
-    let mut gaps_of = gaps(
-        workspace,
-        revision,
-        settings,
-        &identifiers,
-        i64::from(settings.gap_minutes) * 60_000,
-    )?;
+    let mut tracks = tracks(workspace, revision, settings, &identifiers)?;
     let monitors: Vec<MonitorCoverage> = found
         .into_iter()
         .map(|monitor| {
+            let track = tracks.remove(&monitor.identifier).unwrap_or_default();
+            // The readings in a window as a share of those expected.
+            let share =
+                |readings: i64, expected: f64| (readings as f64 * 100.0 / expected).min(100.0);
             let mut cells = Vec::with_capacity(windows.len());
             let mut counts = Vec::with_capacity(windows.len());
             let mut expected_in = Vec::with_capacity(windows.len());
             let mut inner = Vec::new();
             for &start in &windows {
                 let expected = expectation
-                    .readings(&monitor.identifier, 0, Some((start, width)), local)
+                    .readings(&monitor.identifier, 0, Some((start, width)), local, None)
                     .unwrap_or(0.0);
-                let (count, percent) = by_window
-                    .get(&(monitor.identifier.clone(), start))
-                    .copied()
-                    .unwrap_or((0, None));
+                let count = track.windows.get(&start).copied().unwrap_or(0);
                 expected_in.push(expected);
                 counts.push(count);
                 if expected <= 0.0 {
@@ -580,15 +551,12 @@ pub fn compute(
                     let mut at = start;
                     while at < start + width {
                         let expected = expectation
-                            .readings(&monitor.identifier, 0, Some((at, inner_width)), local)
+                            .readings(&monitor.identifier, 0, Some((at, inner_width)), local, None)
                             .unwrap_or(0.0);
                         if expected > 0.0 {
                             spanned += 1;
-                            let percent = by_inner
-                                .get(&(monitor.identifier.clone(), at))
-                                .copied()
-                                .unwrap_or(0.0);
-                            if percent >= f64::from(settings.inner_percent) {
+                            let readings = track.inner.get(&at).copied().unwrap_or(0);
+                            if share(readings, expected) >= f64::from(settings.inner_percent) {
                                 complete += 1;
                             }
                         }
@@ -601,10 +569,10 @@ pub fn compute(
                         complete as f64 * 100.0 / spanned as f64
                     }));
                 } else {
-                    cells.push(Some(percent.unwrap_or(0.0)));
+                    cells.push(Some(share(count, expected)));
                 }
             }
-            let (longest_gap, gap_list) = gaps_of.remove(&monitor.identifier).unwrap_or_default();
+            let gap_list = track.gaps;
             let shown = |time: i64| {
                 window_name(
                     expectation.clock(&monitor.identifier, time, local),
@@ -612,7 +580,7 @@ pub fn compute(
                 )
             };
             MonitorCoverage {
-                expected: expectation.readings(&monitor.identifier, 0, None, local),
+                expected: expectation.readings(&monitor.identifier, 0, None, local, None),
                 first_shown: shown(monitor.span.0),
                 last_shown: shown(monitor.span.1),
                 identifier: monitor.identifier,
@@ -620,13 +588,13 @@ pub fn compute(
                 first: monitor.span.0,
                 last: monitor.span.1,
                 cadence: monitor.cadence,
-                readings: monitor.readings,
+                readings: track.readings,
                 percent: monitor.percent,
                 cells,
                 counts,
                 expected_in,
                 inner,
-                longest_gap,
+                longest_gap: track.longest,
                 gaps: gap_list.len(),
                 gap_list,
             }
@@ -662,69 +630,87 @@ pub fn compute(
     })
 }
 
-/// A monitor's reading times so far, and its gaps.
+/// A monitor's readings so far, those at one time counted once: how many
+/// there are, in all and in each window, and its gaps.
 #[derive(Default)]
 struct Track {
+    readings: i64,
+    windows: BTreeMap<i64, i64>,
+    inner: BTreeMap<i64, i64>,
     last: Option<i64>,
-    in_order: bool,
+    out_of_order: bool,
     longest: Option<(i64, i64)>,
     gaps: Vec<(i64, i64)>,
 }
 
 impl Track {
-    fn new() -> Self {
-        Self {
-            in_order: true,
-            ..Self::default()
-        }
-    }
-
-    fn read(&mut self, time: i64, shortest: i64) {
-        if let Some(last) = self.last {
-            if time < last {
-                self.in_order = false;
-            } else {
+    /// Add a reading at `time`, shown as `shown` on the map's clock.
+    fn read(&mut self, (time, shown): (i64, i64), rule: &Rule) -> Result<()> {
+        match self.last.replace(time) {
+            Some(last) if time < last => self.out_of_order = true,
+            Some(last) if time == last => return Ok(()),
+            Some(last) => {
                 let length = time - last;
-                if self.longest.is_none_or(|(start, end)| length > end - start) && length > 0 {
+                if self.longest.is_none_or(|(start, end)| length > end - start) {
                     self.longest = Some((last, time));
                 }
-                if length >= shortest {
+                if length >= rule.gap {
                     self.gaps.push((last, time));
                 }
             }
+            None => {}
         }
-        self.last = Some(time);
+        self.readings += 1;
+        *self.windows.entry(rule.window.start(shown)?).or_default() += 1;
+        if let Some(inner) = &rule.inner {
+            *self.inner.entry(inner.start(shown)?).or_default() += 1;
+        }
+        Ok(())
     }
 }
 
-/// Each monitor's longest time from a reading to the next and its gaps of
-/// at least `shortest` milliseconds. Readings are read in table order, and
-/// a monitor whose readings are not in time order is read again, its times
-/// gathered and sorted, so only those monitors' times are held at once.
-#[allow(clippy::type_complexity)]
-fn gaps(
+/// What a [`Track`] counts in: the windows, the inner ones under the
+/// two-level rule, and the shortest gap, in milliseconds.
+struct Rule {
+    window: TimeBin,
+    inner: Option<TimeBin>,
+    gap: i64,
+}
+
+/// Takes a reading: its monitor, and its time as an instant and as shown.
+type Visit<'a> = dyn FnMut(&str, (i64, i64)) -> Result<()> + 'a;
+
+/// Each monitor's readings in each window, its longest time from a reading
+/// to the next and its gaps. Readings are read in table order, and a monitor
+/// whose readings are not in time order is read again, its times gathered
+/// and sorted, so only those monitors' times are held at once.
+fn tracks(
     workspace: &Path,
     revision: &Revision,
     settings: &CoverageSettings,
     monitors: &[&str],
-    shortest: i64,
-) -> Result<BTreeMap<String, (Option<(i64, i64)>, Vec<(i64, i64)>)>> {
+) -> Result<BTreeMap<String, Track>> {
+    let rule = Rule {
+        window: settings.window(),
+        inner: settings.two_level.then(|| settings.inner()),
+        gap: i64::from(settings.gap_minutes) * 60_000,
+    };
     let mut history = readings_table(settings)?;
     let time = if revision.has_local_time() {
         "timestamp_utc"
     } else {
         "timestamp"
     };
+    let mut fields = vec![IDENTIFIER, time, settings.counted()];
+    if time != "timestamp" {
+        fields.push("timestamp");
+    }
     history.push(TableEdit::Columns {
-        fields: Some(vec![
-            IDENTIFIER.to_owned(),
-            time.to_owned(),
-            settings.counted().to_owned(),
-        ]),
+        fields: Some(fields.into_iter().map(str::to_owned).collect()),
     })?;
     let index = ViewIndex::new(workspace, revision, &history.settings()?)?;
     let wanted: BTreeSet<&str> = monitors.iter().copied().collect();
-    let readings = |visit: &mut dyn FnMut(&str, i64)| -> Result<()> {
+    let readings = |visit: &mut Visit<'_>| -> Result<()> {
         const CHUNK: usize = 200_000;
         let total = index.row_count();
         let mut start = 0;
@@ -734,8 +720,17 @@ fn gaps(
                 let (Value::Text(id), Value::Timestamp(time)) = (&row[0], &row[1]) else {
                     continue;
                 };
-                if number(&row[2]).is_some() && wanted.contains(id.as_str()) {
-                    visit(id, *time);
+                // Its time on the map's clock.
+                let shown = match row.get(3) {
+                    Some(Value::Timestamp(shown)) => shown,
+                    _ => time,
+                };
+                let counts = match row[2] {
+                    Value::Number(number) => number.is_finite(),
+                    _ => row[2] != Value::Missing,
+                };
+                if counts && wanted.contains(id.as_str()) {
+                    visit(id, (*time, *shown))?;
                 }
             }
             start += CHUNK;
@@ -745,33 +740,31 @@ fn gaps(
     let mut tracks: BTreeMap<String, Track> = BTreeMap::new();
     readings(&mut |id, time| {
         if !tracks.contains_key(id) {
-            tracks.insert(id.to_owned(), Track::new());
+            tracks.insert(id.to_owned(), Track::default());
         }
-        tracks.get_mut(id).expect("track").read(time, shortest);
+        tracks.get_mut(id).expect("track").read(time, &rule)
     })?;
     let out_of_order: BTreeSet<String> = tracks
         .iter()
-        .filter(|(_, track)| !track.in_order)
+        .filter(|(_, track)| track.out_of_order)
         .map(|(id, _)| id.clone())
         .collect();
     if !out_of_order.is_empty() {
-        let mut times: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+        let mut times: BTreeMap<String, Vec<(i64, i64)>> = BTreeMap::new();
         readings(&mut |id, time| {
             if out_of_order.contains(id) {
                 times.entry(id.to_owned()).or_default().push(time);
             }
+            Ok(())
         })?;
         for (id, mut times) in times {
             times.sort_unstable();
-            let mut track = Track::new();
+            let mut track = Track::default();
             for time in times {
-                track.read(time, shortest);
+                track.read(time, &rule)?;
             }
             tracks.insert(id, track);
         }
     }
-    Ok(tracks
-        .into_iter()
-        .map(|(id, track)| (id, (track.longest, track.gaps)))
-        .collect())
+    Ok(tracks)
 }

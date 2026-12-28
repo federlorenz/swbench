@@ -1321,6 +1321,36 @@ impl SourceTimeZone {
         }
     }
 
+    /// How long, between the instants `from` and `to`, the clock here shows a
+    /// time in `[start, stop)`.
+    pub(crate) fn time_showing(self, [from, to]: [i64; 2], [start, stop]: [i64; 2]) -> i64 {
+        const DAY: i64 = 86_400_000;
+        let ahead = |utc: i64| self.wall_time(utc) - utc;
+        // No clock is a day from UTC.
+        let mut at = from.max(start.saturating_sub(DAY));
+        let to = to.min(stop.saturating_add(DAY));
+        let mut total = 0;
+        while at < to {
+            let here = ahead(at);
+            let mut next = (at + DAY).min(to);
+            if ahead(next) != here {
+                // The clock changes on the way: go on from there.
+                let mut before = at;
+                while next - before > 1 {
+                    let middle = before.midpoint(next);
+                    if ahead(middle) == here {
+                        before = middle;
+                    } else {
+                        next = middle;
+                    }
+                }
+            }
+            total += ((next + here).min(stop) - (at + here).max(start)).max(0);
+            at = next;
+        }
+        total
+    }
+
     pub(crate) fn wall_interval_width(self, start: i64, width: i64) -> Option<i64> {
         let Self::Named(zone) = self else {
             return Some(width);

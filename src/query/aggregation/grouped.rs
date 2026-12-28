@@ -14,8 +14,9 @@ pub(super) enum Partial {
     },
 }
 
-/// A batch's groups, each with a partial for every value column.
-pub(super) type BatchGroups = Vec<(Vec<Value>, Vec<Partial>)>;
+/// A batch's groups, each with a partial for every value column and, where
+/// they are asked for, the times of its readings.
+pub(super) type BatchGroups = Vec<(Vec<Value>, Vec<(Partial, Vec<i64>)>)>;
 
 /// Group a batch and add it to `groups`.
 #[cfg(test)]
@@ -40,6 +41,7 @@ fn add(
         calendar,
         values,
         statistics,
+        times: None,
     };
     let batch = partial(columns, kinds, len, grouping, included)?;
     merge(groups, fresh, batch, statistics)
@@ -59,7 +61,10 @@ pub(super) fn merge(
             check_cancelled()?;
         }
         let measures = groups.entry(key).or_insert_with(fresh);
-        for (partial, measure) in partials.into_iter().zip(measures) {
+        for ((partial, times), measure) in partials.into_iter().zip(measures) {
+            for time in times {
+                measure.add_time(time);
+            }
             match partial {
                 Partial::Values(values) => {
                     for value in values {
@@ -86,6 +91,8 @@ pub(super) struct Grouping<'a> {
     pub calendar: Option<(usize, &'a CalendarGrouping)>,
     pub values: &'a [usize],
     pub statistics: &'a [Statistic],
+    /// The column of the readings' instants, if their times are counted.
+    pub times: Option<usize>,
 }
 
 /// Group a batch's readings, without touching the running totals, so that
@@ -104,6 +111,7 @@ pub(super) fn partial(
         calendar,
         values,
         statistics,
+        times,
     } = grouping;
     let mut output = BatchGroups::new();
     let mut selected = Vec::new();
@@ -226,11 +234,23 @@ pub(super) fn partial(
             })
         })
         .collect::<Result<_>>()?;
+    let times = times
+        .map(|index| Ok::<_, anyhow::Error>(project(index)?.cast(&DataType::Int64)?.i64()?.clone()))
+        .transpose()?;
+    // When the readings of a value column among these rows were taken.
+    let times_of = |column: &Float64Chunked, rows: &mut dyn Iterator<Item = usize>| {
+        let Some(times) = &times else {
+            return Vec::new();
+        };
+        rows.filter(|&row| column.get(row).is_some_and(f64::is_finite))
+            .filter_map(|row| times.get(row))
+            .collect()
+    };
     let height = if subset { selected.len() } else { len };
     let extrema_only = statistics.iter().all(|statistic| {
         matches!(
             statistic,
-            Statistic::Count | Statistic::Min | Statistic::Max
+            Statistic::Count | Statistic::Min | Statistic::Max | Statistic::Completeness
         )
     });
     let group_key = |first| -> Result<Vec<Value>> {
@@ -247,17 +267,19 @@ pub(super) fn partial(
         let partials = numerical
             .iter()
             .map(|column| {
-                if extrema_only {
-                    extrema(column.clone(), statistics)
+                let times = times_of(column, &mut (0..height));
+                let partial = if extrema_only {
+                    extrema(column.clone(), statistics)?
                 } else {
-                    Ok(Partial::Values(
+                    Partial::Values(
                         column
                             .into_iter()
                             .flatten()
                             .filter(|value| value.is_finite())
                             .collect(),
-                    ))
-                }
+                    )
+                };
+                Ok((partial, times))
             })
             .collect::<Result<_>>()?;
         output.push((group_key(0)?, partials));
@@ -277,6 +299,15 @@ pub(super) fn partial(
         let mut partials = Vec::with_capacity(numerical.len());
         for column in &numerical {
             use polars::prelude::GroupsIndicator;
+            let times = match &group {
+                GroupsIndicator::Idx((_, indices)) => {
+                    times_of(column, &mut indices.iter().map(|&index| index as usize))
+                }
+                GroupsIndicator::Slice([start, len]) => times_of(
+                    column,
+                    &mut (*start..*start + *len).map(|index| index as usize),
+                ),
+            };
             if extrema_only {
                 let selected = match &group {
                     GroupsIndicator::Idx((_, indices)) => {
@@ -286,7 +317,7 @@ pub(super) fn partial(
                         column.slice(*start as i64, *len as usize)
                     }
                 };
-                partials.push(extrema(selected, statistics)?);
+                partials.push((extrema(selected, statistics)?, times));
                 continue;
             }
             let mut finite = Vec::new();
@@ -303,7 +334,7 @@ pub(super) fn partial(
                     (*start..*start + *len).for_each(|index| update(index as usize));
                 }
             }
-            partials.push(Partial::Values(finite));
+            partials.push((Partial::Values(finite), times));
         }
         output.push((group_key(first)?, partials));
     }

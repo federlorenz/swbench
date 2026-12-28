@@ -481,10 +481,7 @@ fn segments(points: &[MapPoint]) -> Vec<Segment> {
             .filter_map(|pair| Some(pair[1].time? - pair[0].time?))
             .filter(|&interval| interval > 0)
             .collect();
-        let usual = (!intervals.is_empty()).then(|| {
-            let middle = intervals.len() / 2;
-            *intervals.select_nth_unstable(middle).1
-        });
+        let usual = crate::length::median(&mut intervals);
         for pair in track.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             if let (Some(usual), Some(start), Some(end)) = (usual, a.time, b.time) {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::table_view::CompletenessScreen;
+use chrono::FixedOffset;
 use polars::prelude::DataType;
 use rayon::slice::ParallelSliceMut;
 use rustc_hash::FxHashMap as HashMap;
@@ -419,6 +420,23 @@ fn field_cadence(
     (declared, measured)
 }
 
+/// How often each source reads `name`: as its field or schema declares, else
+/// as measured when it was scanned.
+pub(super) fn cadences(
+    columns: &DatasetColumns,
+    revision: &Revision,
+    name: &str,
+) -> Vec<Option<i64>> {
+    let of = |source: &Source| {
+        let (declared, measured) = field_cadence(columns, source, name);
+        let schema = source.schema.sampling_seconds;
+        let schema = schema.map(|seconds| i64::from(seconds) * 1000);
+        let own = schema.or(source.median_gap_ms);
+        declared.or(measured).or(own).filter(|cadence| *cadence > 0)
+    };
+    revision.sources.iter().map(of).collect()
+}
+
 /// Each measurement's cadence for each monitor, where its field has one:
 /// declared in a source's schema before measured, as for monitors.
 type FieldCadences = Vec<Vec<Option<i64>>>;
@@ -683,14 +701,17 @@ impl Expectation {
     /// The readings of a measurement a monitor is expected to have in a
     /// window `(start, width)` of the table's clock, or over its whole span
     /// without one; None where its cadence is unknown. A window in the
-    /// sources' local clock (`local`) takes its true length where it lies
-    /// within the span, as one the clock goes back in is an hour longer.
+    /// sources' local clock (`local`) takes its true length within the span,
+    /// as one the clock goes back in is an hour longer. A window that the
+    /// clock passes twice is either both of its passes or, with `pass`, the
+    /// first (false) or the second.
     pub(crate) fn readings(
         &self,
         monitor: &str,
         measurement: usize,
         window: Option<(i64, i64)>,
         local: bool,
+        pass: Option<bool>,
     ) -> Option<f64> {
         let monitor = self.monitors.get(monitor)?;
         let (cadence, _) =
@@ -699,23 +720,20 @@ impl Expectation {
         let duration = match window {
             None => end - monitor.first,
             Some((start, width)) => {
-                let clock = |utc: i64| {
-                    if local {
-                        monitor.zone.wall_time(utc)
-                    } else {
-                        utc
-                    }
-                };
-                let (first, end) = (clock(monitor.first), clock(end));
                 let stop = start.saturating_add(width);
-                let (low, high) = (start.max(first), stop.min(end));
-                if high <= low {
-                    0
-                } else if local && low == start && high == stop {
-                    monitor.zone.wall_interval_width(start, width)?
-                } else {
-                    high - low
+                let zone = match local {
+                    true => monitor.zone,
+                    false => SourceTimeZone::Fixed(FixedOffset::east_opt(0).expect("UTC")),
+                };
+                let mut span = [monitor.first, end];
+                let second = pass.zip(zone.second_pass_start(start, width));
+                if let Some((again, second)) = second {
+                    span = match again {
+                        false => [span[0], span[1].min(second)],
+                        true => [span[0].max(second), span[1]],
+                    };
                 }
+                zone.time_showing(span, [start, stop])
             }
         };
         Some(if duration <= 0 {

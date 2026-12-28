@@ -63,7 +63,7 @@ A statistic for each category of the text X columns: **Statistic** is the mean (
 
 [[demo: Help: Mean PM2.5 by site]]
 
-- **Error bars** on means: standard deviation, standard error or a 95% confidence interval.
+- **Error bars** on means: standard deviation, standard error or a 95% confidence interval (Student's t, so it is wide for a few readings).
 - **Stack groups** stacks the groups' bars instead of setting them side by side.
 - **Style → Points** draws a point and its error bar for each category instead of a bar.
 - **Horizontal** lays the plot on its side, with categories down the Y axis.
