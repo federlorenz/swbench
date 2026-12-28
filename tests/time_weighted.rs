@@ -57,7 +57,12 @@ fn expected(readings: &[(i64, f64)], threshold: f64) -> (f64, f64, f64) {
         .filter(|&i| i > 0)
         .collect();
     intervals.sort_unstable();
-    let usual = intervals[intervals.len() / 2];
+    // The middle one, or midway between the middle two.
+    let half = intervals.len() / 2;
+    let usual = match intervals.len() % 2 {
+        1 => intervals[half],
+        _ => (intervals[half - 1] + intervals[half]) / 2,
+    };
     let weights: Vec<f64> = (0..readings.len())
         .map(|i| {
             let next = readings.get(i + 1).map(|next| next.0 - readings[i].0);

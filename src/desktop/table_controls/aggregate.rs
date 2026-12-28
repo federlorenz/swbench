@@ -214,7 +214,8 @@ impl AggregateControls {
                     ),
                     Statistic::Completeness => response.on_hover_text(
                         "The share of expected readings present, in percent: each monitor is \
-                         expected to read at its cadence from its first reading to its last. \
+                         expected to read at its cadence from its first reading to its last, \
+                         and readings at the same time count once. \
                          Group by identifier (and source columns such as folder tags), with \
                          or without time bins",
                     ),

@@ -126,6 +126,9 @@ fn coverage_maps_each_monitors_windows() -> anyhow::Result<()> {
     let kitchen = &coverage.monitors[2];
     assert_eq!(kitchen.label, "kitchen");
     assert_eq!(round(kitchen.percent), Some(83.33));
+    // From its row at 09:50 to the next, at 10:30.
+    let (from, to) = kitchen.longest_gap.unwrap();
+    assert_eq!(to - from, 40 * 60_000);
     assert_eq!(
         kitchen.cadence.map(|(_, origin)| origin),
         Some(CadenceOrigin::Monitor)

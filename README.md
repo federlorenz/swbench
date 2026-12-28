@@ -154,6 +154,7 @@ See the [reference](docs/reference.md#command-line) for all commands.
 
 - **Tests:** `cargo test --release --locked --workspace`. CI runs formatting, clippy (warnings count as errors) and the tests on Linux, macOS and Windows for every pull request.
 - **Layout:** the repository is a Cargo workspace. [`swbench`](swbench/README.md) is the app, with everything for ODK. The package at the root is the library it is built on: datasets, tables, plots and windows. It is still named `sensor-workbench`, after the app it began as.
+- **Reference statistics:** `tests/statistics.rs` compares the statistics of awkward readings (clock changes, gaps, uneven intervals, repeated times) with values worked out in Python by `tests/reference/make.py`, which uses none of the app's code.
 - **Reference renders:** the plot tests compare what they draw with the pictures in `tests/renders`. A plot that changes fails its test and is written to `target/render-diffs`. After a change meant to alter how plots look, redraw them with `RENDERS_WRITE=1 cargo test --release` and review the pictures.
 - **Older datasets:** `tests/compatibility.rs` checks that datasets saved by earlier releases (`tests/fixtures`) still open with their saved views.
 - **Help figures:** the pictures in `help/figures/` are the demo's views as the app draws them, and a test checks they still match. After changing the demo or how plots are drawn, redraw them with `HELP_FIGURES_WRITE=1 cargo test --release help_figures`.

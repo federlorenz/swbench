@@ -1,6 +1,9 @@
 //! Statistics and tick positions for box, bar, histogram and scatter plots,
 //! following Matplotlib's defaults where it has them.
-use crate::plot_view::{BarStatistic, ErrorBars, HistogramScale};
+use crate::{
+    plot_view::{BarStatistic, ErrorBars, HistogramScale},
+    query::student_t,
+};
 use plotters::coord::{ranged1d::Ranged, types::RangedCoordf64};
 
 /// A quantile of sorted values with linear interpolation, as NumPy's default.
@@ -171,8 +174,8 @@ pub fn bar_value(values: &[f64], statistic: BarStatistic) -> Option<f64> {
 }
 
 /// Half the length of an error bar around a mean: the sample standard
-/// deviation, the standard error, or a 95% confidence interval from the normal
-/// approximation (1.96 standard errors). None below two readings.
+/// deviation, the standard error, or a 95% confidence interval from Student's t
+/// distribution, as Aggregate's `ci`. None below two readings.
 pub fn error_bar(values: &[f64], kind: ErrorBars) -> Option<f64> {
     let count = values.len() as f64;
     if values.len() < 2 || kind == ErrorBars::None {
@@ -189,7 +192,7 @@ pub fn error_bar(values: &[f64], kind: ErrorBars) -> Option<f64> {
         ErrorBars::None => unreachable!(),
         ErrorBars::Sd => sd,
         ErrorBars::Se => sd / count.sqrt(),
-        ErrorBars::Ci95 => 1.96 * sd / count.sqrt(),
+        ErrorBars::Ci95 => student_t::quantile(0.975, count - 1.0) * sd / count.sqrt(),
     })
 }
 
@@ -479,7 +482,11 @@ mod tests {
         assert!((sd - (32.0f64 / 7.0).sqrt()).abs() < 1e-12);
         let se = error_bar(&values, ErrorBars::Se).unwrap();
         assert!((se - sd / 8f64.sqrt()).abs() < 1e-12);
-        assert!((error_bar(&values, ErrorBars::Ci95).unwrap() - 1.96 * se).abs() < 1e-12);
+        assert!(
+            (error_bar(&values, ErrorBars::Ci95).unwrap() - student_t::quantile(0.975, 7.0) * se)
+                .abs()
+                < 1e-12
+        );
         assert_eq!(error_bar(&[1.0], ErrorBars::Sd), None);
     }
 

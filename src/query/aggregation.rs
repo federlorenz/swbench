@@ -303,19 +303,67 @@ struct ExtraMeasures {
     /// Readings with their times and sources, for statistics weighted by
     /// the time each reading stands for.
     timed: Option<Timed>,
+    /// The readings' times, for completeness.
+    times: Option<Times>,
+}
+
+/// The distinct times of readings, kept as runs with an even step, as a
+/// monitor's mostly are, so that many take little memory.
+#[derive(Default)]
+struct Times {
+    /// Each run's first time, its step and how many follow the first.
+    runs: Vec<(i64, i64, i64)>,
+    last: Option<i64>,
+    /// Whether some come before one added earlier.
+    unordered: bool,
+}
+
+impl Times {
+    fn add(&mut self, time: i64) {
+        if self.last == Some(time) {
+            return;
+        }
+        self.unordered |= self.last.is_some_and(|last| time < last);
+        match self.runs.last_mut() {
+            Some((first, step, more)) if *more == 0 => {
+                *step = time - *first;
+                *more = 1;
+            }
+            Some((first, step, more)) if time - *first == *step * (*more + 1) => *more += 1,
+            _ => self.runs.push((time, 0, 0)),
+        }
+        self.last = Some(time);
+    }
+
+    fn distinct(&self) -> usize {
+        let count = self.runs.iter().map(|(_, _, more)| *more as usize + 1);
+        if !self.unordered {
+            return count.sum();
+        }
+        let mut times = Vec::with_capacity(count.sum());
+        for &(first, step, more) in &self.runs {
+            times.extend((0..=more).map(|index| first + step * index));
+        }
+        times.sort_unstable();
+        times.dedup();
+        times.len()
+    }
 }
 
 struct Timed {
     /// (source, time in milliseconds, value).
     readings: Vec<(u32, i64, f64)>,
     threshold: f64,
+    /// How often each source reads, as found when it was scanned.
+    cadences: Arc<[Option<i64>]>,
 }
 
 impl Timed {
-    fn new(threshold: Option<f64>) -> Self {
+    fn new(threshold: Option<f64>, cadences: Arc<[Option<i64>]>) -> Self {
         Self {
             readings: Vec::new(),
             threshold: threshold.unwrap_or(f64::NAN),
+            cadences,
         }
     }
 }
@@ -324,9 +372,13 @@ impl Timed {
 /// until its source's next reading, but at most twice the source's usual
 /// (median) interval; a reading before a longer gap, and a source's last
 /// reading, stand for the usual interval. A source with a single reading
-/// takes the usual interval of the others, and with none known every
-/// reading counts equally.
-fn time_weights(readings: &mut [(u32, i64, f64)]) -> Vec<(f64, f64)> {
+/// takes the usual interval of the others. With no two readings of a source,
+/// each stands for its source's interval in `cadences`, and where one has
+/// none, they count equally and their times are not known (false).
+fn time_weights(
+    readings: &mut [(u32, i64, f64)],
+    cadences: &[Option<i64>],
+) -> (Vec<(f64, f64)>, bool) {
     readings.sort_by_key(|&(source, time, _)| (source, time));
     let mut sources: Vec<(usize, usize, Option<i64>)> = Vec::new();
     let mut start = 0;
@@ -338,28 +390,28 @@ fn time_weights(readings: &mut [(u32, i64, f64)]) -> Vec<(f64, f64)> {
             .map(|pair| pair[1].1 - pair[0].1)
             .filter(|&interval| interval > 0)
             .collect();
-        let usual = (!intervals.is_empty()).then(|| {
-            let middle = intervals.len() / 2;
-            *intervals.select_nth_unstable(middle).1
-        });
+        let usual = crate::length::median(&mut intervals);
         sources.push((start, end, usual));
         start = end;
     }
     let mut known: Vec<i64> = sources.iter().filter_map(|&(_, _, usual)| usual).collect();
-    let fallback = (!known.is_empty()).then(|| {
-        let middle = known.len() / 2;
-        *known.select_nth_unstable(middle).1
-    });
+    let Some(fallback) = crate::length::median(&mut known) else {
+        let of = |source: u32| cadences.get(source as usize).copied().flatten();
+        let cadences: Option<Vec<_>> = readings
+            .iter()
+            .map(|&(source, _, value)| Some((of(source)? as f64, value)))
+            .collect();
+        return match cadences {
+            Some(weighted) => (weighted, true),
+            None => {
+                let equal = readings.iter().map(|&(_, _, value)| (1.0, value));
+                (equal.collect(), false)
+            }
+        };
+    };
     let mut weighted = Vec::with_capacity(readings.len());
     for (start, end, usual) in sources {
-        let Some(usual) = usual.or(fallback) else {
-            weighted.extend(
-                readings[start..end]
-                    .iter()
-                    .map(|&(_, _, value)| (1.0, value)),
-            );
-            continue;
-        };
+        let usual = usual.unwrap_or(fallback);
         for index in start..end {
             let interval = readings
                 .get(index + 1)
@@ -370,7 +422,7 @@ fn time_weights(readings: &mut [(u32, i64, f64)]) -> Vec<(f64, f64)> {
             weighted.push((interval as f64, readings[index].2));
         }
     }
-    weighted
+    (weighted, true)
 }
 
 #[derive(Default)]
@@ -454,9 +506,25 @@ impl Measures {
             return;
         };
         self.add_number(number);
-        if let Some(timed) = self.extra.as_mut().and_then(|extra| extra.timed.as_mut()) {
-            timed.readings.push((source, time, number));
+        if let Some(extra) = &mut self.extra {
+            if let Some(timed) = &mut extra.timed {
+                timed.readings.push((source, time, number));
+            }
         }
+        self.add_time(time);
+    }
+
+    /// Note a reading's time, for completeness.
+    fn add_time(&mut self, time: i64) {
+        if let Some(times) = self.extra.as_mut().and_then(|extra| extra.times.as_mut()) {
+            times.add(time);
+        }
+    }
+
+    /// The readings at distinct times: one written twice is one.
+    fn distinct(&self) -> usize {
+        let times = self.extra.as_ref().and_then(|extra| extra.times.as_ref());
+        times.map_or(self.count as usize, Times::distinct)
     }
 
     /// A statistic weighted by the time each reading stands for.
@@ -465,7 +533,7 @@ impl Measures {
             return Value::Missing;
         };
         let threshold = timed.threshold;
-        let weighted = time_weights(&mut timed.readings);
+        let (weighted, known) = time_weights(&mut timed.readings, &timed.cadences);
         let total: f64 = weighted.iter().map(|(weight, _)| weight).sum();
         if weighted.is_empty() || total <= 0.0 {
             return Value::Missing;
@@ -485,7 +553,7 @@ impl Measures {
                     .sum::<f64>()
                     / total
             }
-            // With no time known, the readings above are the time above.
+            Statistic::TimeAbove if !known => return Value::Missing,
             Statistic::TimeAbove => above(),
             Statistic::PctAbove => above() * 100.0 / total,
             _ => return Value::Missing,
@@ -827,7 +895,12 @@ fn compute(
         .collect::<Result<Vec<_>>>()?;
     // Time-weighted statistics need each reading's instant.
     let timed = spec.statistics.iter().any(|statistic| statistic.is_timed());
-    let reading_time = timed.then(|| {
+    // Completeness counts distinct ones.
+    let counts_times = spec.statistics.contains(&Statistic::Completeness);
+    if counts_times {
+        monitor_groups(revision, columns, &stage.input, &spec.group_by)?;
+    }
+    let reading_time = (timed || counts_times).then(|| {
         let name = if revision.has_local_time() {
             "timestamp_utc"
         } else {
@@ -927,17 +1000,27 @@ fn compute(
             Statistic::Std | Statistic::Se | Statistic::CiLow | Statistic::CiHigh
         )
     });
-    let new_measure = || Measures {
-        extra: (track_median || track_std || timed).then(|| {
+    // How often each source reads each value, for time-weighted statistics.
+    let cadences: Vec<Arc<[Option<i64>]>> = spec
+        .values
+        .iter()
+        .map(|value| match timed {
+            true => completeness::cadences(columns, revision, value).into(),
+            false => Arc::default(),
+        })
+        .collect();
+    let new_measure = |cadences: &Arc<[Option<i64>]>| Measures {
+        extra: (track_median || track_std || timed || counts_times).then(|| {
             Box::new(ExtraMeasures {
                 samples: track_median.then(Vec::new),
                 variance: track_std.then(Variance::default),
-                timed: timed.then(|| Timed::new(spec.threshold)),
+                timed: timed.then(|| Timed::new(spec.threshold, Arc::clone(cadences))),
+                times: counts_times.then(Times::default),
             })
         }),
         ..Measures::default()
     };
-    let fresh = || (0..values.len()).map(|_| new_measure()).collect::<Vec<_>>();
+    let fresh = || cadences.iter().map(&new_measure).collect::<Vec<_>>();
     if !input.is_aggregated()
         && !timed
         && input.column_edits.is_empty()
@@ -1001,6 +1084,7 @@ fn compute(
                     calendar: calendar.zip(spec.calendar.as_ref()),
                     values: &values,
                     statistics: &spec.statistics,
+                    times: reading_time,
                 };
                 grouped::partial(
                     &columns,
@@ -1115,11 +1199,7 @@ fn compute(
     let expectation = spec
         .statistics
         .contains(&Statistic::Completeness)
-        .then(|| {
-            monitor_groups(revision, columns, &stage.input, &spec.group_by)?;
-            Ok::<_, anyhow::Error>(completeness::Expectation::new(revision, &spec.values))
-        })
-        .transpose()?;
+        .then(|| completeness::Expectation::new(revision, &spec.values));
     let monitor_key = spec.group_by.iter().position(|field| field == IDENTIFIER);
     let mut rows = Vec::with_capacity(groups.len());
     for (offset, (mut key, mut measurements)) in groups.into_iter().enumerate() {
@@ -1128,8 +1208,10 @@ fn compute(
         }
         // Restore the displayed column order before attaching the statistics.
         key.rotate_right(group_columns_before_calendar);
+        let mut pass = None;
         if local_bins {
             if let Some(Value::Timestamp(window)) = key.get_mut(keys.len()) {
+                pass = Some(window.rem_euclid(2) == 1);
                 *window = bin_start(*window);
             }
         }
@@ -1154,10 +1236,11 @@ fn compute(
             for &statistic in &spec.statistics {
                 let value = match (statistic, &expectation, &monitor) {
                     (Statistic::Completeness, Some(expectation), Some(monitor)) => expectation
-                        .readings(monitor, measurement, window, local_bins)
+                        .readings(monitor, measurement, window, local_bins, pass)
                         .filter(|expected| *expected > 0.0)
                         .map_or(Value::Missing, |expected| {
-                            Value::Number((measure.count as f64 * 100.0 / expected).min(100.0))
+                            let readings = measure.distinct() as f64;
+                            Value::Number((readings * 100.0 / expected).min(100.0))
                         }),
                     (Statistic::Completeness, ..) => Value::Missing,
                     _ => measure.result_at(statistic, spec.confidence),
@@ -1329,7 +1412,27 @@ mod time_weight_tests {
 
     fn weights(readings: &[(u32, i64, f64)]) -> Vec<(f64, f64)> {
         let mut readings = readings.to_vec();
-        time_weights(&mut readings)
+        time_weights(&mut readings, &[]).0
+    }
+
+    #[test]
+    fn distinct_times_are_counted_in_any_order() {
+        for times in [
+            vec![],
+            vec![5, 5, 5],
+            vec![0, 10, 20, 30, 35, 36, 40],
+            vec![0, 10, 20, 0, 10, 20, 30],
+            vec![30, 20, 10, 10, 15, 30],
+        ] {
+            let mut found = Times::default();
+            times.iter().for_each(|&time| found.add(time));
+            let expected = times.iter().collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(found.distinct(), expected.len(), "{times:?}");
+        }
+        // Evenly spaced readings take one run, however many.
+        let mut even = Times::default();
+        (0..1000).for_each(|step| even.add(step * 60_000));
+        assert_eq!((even.runs.len(), even.distinct()), (1, 1000));
     }
 
     #[test]
@@ -1369,7 +1472,8 @@ mod time_weight_tests {
             extra: Some(Box::new(ExtraMeasures {
                 samples: None,
                 variance: None,
-                timed: Some(Timed::new(Some(15.0))),
+                timed: Some(Timed::new(Some(15.0), Arc::default())),
+                times: None,
             })),
             ..Measures::default()
         };
@@ -1405,6 +1509,7 @@ mod interval_tests {
                 samples: None,
                 variance: Some(Variance::default()),
                 timed: None,
+                times: None,
             })),
             ..Measures::default()
         };
@@ -1457,6 +1562,7 @@ mod interval_tests {
                     samples: Some(Vec::new()),
                     variance: None,
                     timed: None,
+                    times: None,
                 })),
                 ..Measures::default()
             };

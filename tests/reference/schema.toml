@@ -1,0 +1,14 @@
+tag_levels = ["site"]
+
+[[schemas]]
+id = "m"
+version = 1
+timestamp = "timestamp"
+time_zone = "Europe/London"
+missing = ["NA"]
+
+[[schemas.fields]]
+name = "pm"
+source = "pm"
+kind = "number"
+unit = "ug/m3"

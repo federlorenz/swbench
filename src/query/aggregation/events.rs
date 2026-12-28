@@ -183,14 +183,21 @@ pub(super) fn compute(
         )
     });
     let timed = spec.statistics.iter().any(|statistic| statistic.is_timed());
+    let cadences: Vec<Arc<[Option<i64>]>> = spec
+        .values
+        .iter()
+        .map(|value| completeness::cadences(columns, revision, value).into())
+        .collect();
     let fresh = || -> Vec<Measures> {
-        (0..values.len())
-            .map(|_| Measures {
+        cadences
+            .iter()
+            .map(|cadences| Measures {
                 extra: (track_median || track_std || timed).then(|| {
                     Box::new(ExtraMeasures {
                         samples: track_median.then(Vec::new),
                         variance: track_std.then(Variance::default),
-                        timed: timed.then(|| Timed::new(spec.threshold)),
+                        timed: timed.then(|| Timed::new(spec.threshold, Arc::clone(cadences))),
+                        times: None,
                     })
                 }),
                 ..Measures::default()

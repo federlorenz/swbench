@@ -316,8 +316,8 @@ demo's views or how plots are drawn, draw them again with
    - **Bar** shows a statistic for each category: mean (the default), median,
      sum, count, minimum or maximum. Groups sit side by side, or stacked.
      Bars of means can show error bars: standard deviation, standard error,
-     or a 95% confidence interval (1.96 standard errors). Groups share a
-     category only with the groups that have a value there, so a household
+     or a 95% confidence interval from Student's t, as Aggregate's `ci`.
+     Groups share a category only with the groups that have a value there, so a household
      that belongs to one group has its bar on the centre.
      - **Style** → **Points** draws a point for each category's statistic,
        with its error bar, in place of a bar (a point-range plot). Points
@@ -1154,7 +1154,10 @@ demo's views or how plots are drawn, draw them again with
    usual (median) interval in the row; a reading before such a gap, and
    its last reading, stand for the usual interval. A monitor with a single
    reading in the row takes the median of the other monitors' usual
-   intervals, and with none known every reading counts equally.
+   intervals. Where no monitor has two readings in the row, as with an
+   hourly logger in 1-hour bins, each reading stands for its monitor's
+   cadence (as `completeness` takes it), and with that unknown too, every
+   reading counts equally and `time_above` is blank.
    `twmean` is the weighted mean; `time_above` the time stood for by
    readings above the aggregation's **Threshold** (a duration);
    `pct_above` that time as a percentage of all of it. They are taken of
@@ -1181,8 +1184,10 @@ demo's views or how plots are drawn, draw them again with
    counted against for the time before. With time bins, a row expects the
    readings of its bin within that span, a bin in source-local time
    taking its true length; without them, those of the whole span. A blank
-   value is not a reading, readings are counted after the table's filters,
-   and the share is capped at 100%. Each row must be one monitor's
+   value is not a reading, readings a monitor has at one time (such as a
+   file's rows written twice) count once, readings are counted after the
+   table's filters, and the share is capped at 100%. In source-local time,
+   each of the two rows of a repeated hour expects its own hour's readings. Each row must be one monitor's
    readings: group by `identifier`, and otherwise only by columns each
    source holds one value of, such as folder tags. It does not combine with
    calendar parts or **Minimum completeness**, and is blank where a
@@ -1436,7 +1441,7 @@ Each monitor is expected to read once per cadence of the measurement (its
 `sampling_seconds`, else the cadence measured at scan, else the
 monitor's) from its first reading until one cadence past its last, as
 Aggregate's `completeness` statistic counts them; a blank value is not a
-reading. Its span is its own, so a monitor that started late is not
+reading, and readings at one time count once. Its span is its own, so a monitor that started late is not
 counted against for the time before.
 
 The map is a heatmap of the windows (columns) by monitors (rows), from 0%
