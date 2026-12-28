@@ -2080,6 +2080,64 @@ The generator creates 32 CSV files with 1.6 million rows across 100 measurement
 columns in total. The benchmark also accepts an existing `.swb` and a numeric
 field name. Preparation and page timings start after the dataset opens.
 
+## Benchmark at 1 to 100 million rows
+
+`examples/scale_bench.py` times the app's work on simulated air-quality
+logs: monitors that read four numbers and a status every 10 seconds, 100,000
+readings a file. Each operation runs in a process of its own, through the same code as
+the windows use, and the time counts from opening the saved dataset to having
+the first rows, the drawn plot or the file.
+
+```bash
+cargo build --locked --release -p swbench
+cargo build --locked --release --example scale_bench
+python3 examples/scale_bench.py FOLDER 1 10 50 100
+```
+
+It writes `FOLDER/results.csv`, takes about 40 minutes for all four sizes and needs
+about 25 GB of disk. Peak memory is measured on Linux only.
+
+Seconds by millions of rows, and the most memory held, on 28 December 2026
+with 2 cores of an Intel Xeon at 2.3 GHz and 15 GB of memory, on Linux:
+
+| | 1 | 10 | 50 | 100 | Memory at 100 |
+|---|---:|---:|---:|---:|---:|
+| Read the CSV files | 0.5 | 4.7 | 27 | 52 | 0.1 GB |
+| Save as `.swb` | under 0.1 | 0.2 | 1.1 | 2.2 | under 0.1 GB |
+| Open the dataset | under 0.1 | under 0.1 | under 0.1 | under 0.1 | under 0.1 GB |
+| Filter by a number | under 0.1 | 0.2 | 1.3 | 2.8 | 0.4 GB |
+| Sort | 0.1 | 1.0 | 5.2 | 11 | 4.1 GB |
+| Calculate a column, and filter by it | 0.1 | 1.2 | 6.1 | 13 | 0.4 GB |
+| Running mean over 1 hour | 0.1 | 1.1 | 5.7 | 12 | 1.1 GB |
+| Hourly means | 0.1 | 1.2 | 5.7 | 14 | 0.4 GB |
+| Daily medians and quartiles | 0.1 | 1.2 | 5.9 | 12 | 1.1 GB |
+| Hourly time-weighted mean, time above and completeness | 0.5 | 5.7 | 35 | 87 | 3.6 GB |
+| Hourly means of days 75% complete | 0.3 | 2.5 | 15 | 36 | 4.1 GB |
+| Link a household table, and mean by its column | 0.1 | 1.4 | 7.4 | 14 | 1.3 GB |
+| Coverages View | 0.4 | 3.8 | 23 | 53 | 0.7 GB |
+| Line plot of every reading | 0.5 | 4.4 | 22 | 46 | 4.5 GB |
+| Line plot of one monitor's day | under 0.1 | under 0.1 | under 0.1 | under 0.1 | under 0.1 GB |
+| Line plot of hourly means | 0.1 | 1.3 | 6.3 | 14 | 0.5 GB |
+| Box plot | 0.6 | 5.9 | 29 | 58 | 2.2 GB |
+| Violin plot | 0.6 | 6.7 | 33 | 72 | 3.6 GB |
+| Histogram | 0.2 | 1.9 | 9.5 | 21 | 1.8 GB |
+| Bar plot with 95% intervals | 0.3 | 2.8 | 14 | 28 | 1.1 GB |
+| Scatter plot with a fitted line | 0.3 | 2.7 | 13 | 28 | 1.8 GB |
+| Export record of the line plot | under 0.1 | 0.5 | 3.1 | 8.1 | 0.4 GB |
+| Export record of filtered hourly means | under 0.1 | 0.6 | 4.3 | 11 | 0.5 GB |
+| Export record of filtered hourly means of complete days | 0.2 | 2.0 | 14 | 33 | 1.1 GB |
+| Export the table as CSV | 2.2 | 22 | 112 | 217 | 0.3 GB |
+| Export the table as Parquet | 1.5 | 16 | 76 | 145 | 0.5 GB |
+
+Time grows roughly in proportion to the rows. The 100 million readings were 4.2 GB as
+CSV and 1.0 GB as `.swb`, and once a table was ready any part of it showed
+within a third of a second. The files had been read shortly before, so a
+first run from a slow disk takes longer. Windows was not measured, nor how
+the window itself responds.
+
+The same 10 million readings in 10,000 files of 1,000 took 36 seconds to
+read instead of 5, and about twice as long for most of the other work.
+
 ## Dataset methods in Rust
 
 The `sensor-workbench` package at the repository's root is the library
