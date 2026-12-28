@@ -12,6 +12,8 @@ pub mod plot_fonts;
 pub mod plot_legend;
 pub mod plot_marks;
 pub mod plot_text;
+#[cfg(test)]
+mod reference_marks;
 #[doc(hidden)]
 pub mod reference_renders;
 pub mod saved;

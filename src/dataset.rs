@@ -1244,27 +1244,22 @@ pub(crate) fn calculation_binding<'a>(
     position: usize,
 ) -> Option<ShardField<'a>> {
     let metadata = crate::calculated::input_kinds([source]);
-    let calculation = crate::query::RowCalculation::parse(
+    let calculation = crate::query::RowCalculation::parse_open(
         &schema.calculated_columns.get(position)?.expression,
         |input| {
-            Ok(metadata
-                .get(input)
-                .copied()
-                .or_else(|| {
-                    schema
-                        .fields
-                        .iter()
-                        .find(|field| field.name == input)
-                        .map(|field| field.kind.field_kind())
-                })
-                .unwrap_or(FieldKind::Number))
+            if metadata.contains_key(input) {
+                return Ok(crate::calculated::metadata_kind(source, &metadata, input));
+            }
+            let field = schema.fields.iter().find(|field| field.name == input);
+            Ok(field.map(|field| field.kind.field_kind()))
         },
     )
     .ok()?;
     let inputs = calculation
         .inputs()
         .iter()
-        .map(|input| calculation_input(source, schema, shard, input, position))
+        .zip(calculation.kinds())
+        .map(|(input, &kind)| calculation_input(source, schema, shard, (input, kind), position))
         .collect();
     Some(ShardField::Calculated(Box::new(CalculatedField {
         calculation,
@@ -1272,7 +1267,8 @@ pub(crate) fn calculation_binding<'a>(
     })))
 }
 
-/// One input of a calculation in `shard`: a metadata value, which takes
+/// One input of a calculation in `shard`, by its name and the kind the
+/// calculation reads it as: a metadata value, which takes
 /// precedence over a measurement of the same name; a measurement column; or
 /// a per-reading calculated column defined before `position`. Anything else
 /// reads as blank.
@@ -1280,18 +1276,15 @@ pub(crate) fn calculation_input<'a>(
     source: &'a Source,
     schema: &'a crate::model::Schema,
     shard: &'a Shard,
-    input: &str,
+    (input, kind): (&str, FieldKind),
     position: usize,
 ) -> ShardField<'a> {
     if let Some(value) = source.tags.get(input) {
         let value = value.trim();
-        let kind = crate::calculated::input_kinds([source]).get(input).copied();
         return ShardField::Constant(match kind {
             _ if value.is_empty() => Value::Missing,
-            Some(FieldKind::Number) => {
-                parse_metadata_number(value).map_or(Value::Missing, Value::Number)
-            }
-            Some(FieldKind::Timestamp) => crate::calculated::metadata_time(source, value),
+            FieldKind::Number => parse_metadata_number(value).map_or(Value::Missing, Value::Number),
+            FieldKind::Timestamp => crate::calculated::metadata_time(source, value),
             _ => Value::Text(value.into()),
         });
     }

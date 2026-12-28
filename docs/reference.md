@@ -381,8 +381,11 @@ demo's views or how plots are drawn, draw them again with
      **Marker value** (matched as written, ignoring case, or as a number),
      or, left empty, to any value that is set (not missing, empty, zero or
      false), so a status column that reads "cooking" while it lasts starts
-     an event each time cooking begins. Events are found in each source's
-     readings separately, and each group and Y column gets its own line.
+     an event each time cooking begins, also at a reading whose Y is
+     missing; a value the readings begin with is left out, as it may have
+     started before. The minutes, and the quiet gap, are real time, also
+     where the clock changes in source-local `timestamp`. Events are found
+     in each source's readings separately, and each group and Y column gets its own line.
      **Window before** and **Window after** (30 and 120 minutes by default)
      set the span drawn around each start; the time before is shaded and
      the start marked with a dashed line. **Each event's trace** draws every
@@ -978,7 +981,7 @@ demo's views or how plots are drawn, draw them again with
 
    | Form | Meaning |
    | --- | --- |
-   | `+ - * / % **` | Arithmetic on numbers |
+   | `+ - * / % **` | Arithmetic on numbers. `%` is the remainder after dividing, with the sign of the number divided: `-7 % 3` is -1 |
    | `== != < <= > >=` | Comparisons of numbers, text, booleans or times |
    | `& \| ~` | And, or, not of true/false values |
    | `'text'` or `"text"` | Text to compare with, exactly and case-sensitively: `col('filter type') == 'PTFE'`. Write `\'` for a quote inside |
@@ -1045,8 +1048,8 @@ demo's views or how plots are drawn, draw them again with
    them. It is an expression as for calculated columns, without whole-column
    statistics, whose columns are `this.name` and `other.name`, or
    `this.col('name')`; nearest is then of the rows it leaves. Its parts that
-   read one row are worked out once per row, with dates on that row's source
-   clock, and `==` between a part of each at its top level is looked up. The
+   read one row are worked out once per row, with dates as the table shows
+   them (on that row's source clock, or in UTC in a UTC table), and `==` between a part of each at its top level is looked up. The
    rest is tried on each remaining pair, up to 500,000,000. Rows with no
    match get blanks, also in a count. The step keeps this rule and the
    file's place, relative to the dataset's own folder where they share one;
@@ -1057,8 +1060,9 @@ demo's views or how plots are drawn, draw them again with
    **Match readings** adds a column of readings from other sources at about
    the same time as each row, before an aggregation. **Nearest reading**
    takes the reading of the chosen column closest in time to the row's
-   (earlier on a tie) within the tolerance either side; **Mean of
-   readings** averages all those within it. Readings are never the row's
+   (earlier on a tie, and of several sources' at the same time, that of the
+   one listed first in the dataset) within the tolerance either side;
+   **Mean of readings** averages all those within it. Readings are never the row's
    own source's, come from every reading in the dataset whatever the
    filters above the step (with earlier column edits applied), and can be
    limited to sources with the row's value of a column (**From sources with
@@ -1278,8 +1282,8 @@ demo's views or how plots are drawn, draw them again with
    plot's or the table's sidebar, comes in by a link step of the view, with the main
    links' rules. A way through several datasets is one step, whose `through`
    lists each hop: its dataset, `pairs`, `condition` and `several` (which
-   match to go on from; all, unless it takes one). A row reached in several
-   ways counts once, and `several` of the step itself then says what to do
+   match to go on from; all, unless it takes one, and then those that tie if
+   some do). A row reached in several ways counts once, and `several` of the step itself then says what to do
    with those reached. With `joined`, a step that repeats rows adds its
    columns to an earlier one that repeated them for the same matches. The
    view is saved in the project once. The Rust API is

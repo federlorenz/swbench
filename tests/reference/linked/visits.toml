@@ -1,0 +1,28 @@
+tag_levels = []
+
+[[schemas]]
+id = "v"
+version = 1
+timestamp = "start"
+time_zone = "Europe/London"
+missing = ["NA", ""]
+
+[[schemas.fields]]
+name = "house"
+source = "house"
+kind = "text"
+
+[[schemas.fields]]
+name = "who"
+source = "who"
+kind = "text"
+
+[[schemas.fields]]
+name = "length"
+source = "length"
+kind = "number"
+
+[[schemas.fields]]
+name = "score"
+source = "score"
+kind = "number"

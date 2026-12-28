@@ -75,6 +75,27 @@ impl Names {
             measurements,
         }
     }
+
+    /// The kind of a metadata column or measurement, if the schema says.
+    fn kind(&self, name: &str) -> Option<FieldKind> {
+        self.metadata
+            .get(name)
+            .or_else(|| self.measurements.get(name))
+            .copied()
+    }
+}
+
+/// `schema.calculated_columns[position]`, read with the kinds the schema
+/// gives its columns.
+fn parsed(schema: &Schema, names: &Names, position: usize) -> Result<RowCalculation> {
+    let columns = &schema.calculated_columns;
+    RowCalculation::parse_open(&columns[position].expression, |name| {
+        Ok(if columns.iter().any(|column| column.name == name) {
+            Some(FieldKind::Number)
+        } else {
+            names.kind(name)
+        })
+    })
 }
 
 /// For each of a schema's calculated columns, whether it gives a value per
@@ -83,18 +104,17 @@ impl Names {
 pub fn per_reading(schema: &Schema) -> Vec<bool> {
     let names = Names::new(schema);
     let mut result: Vec<bool> = Vec::with_capacity(schema.calculated_columns.len());
-    for column in &schema.calculated_columns {
-        let reading = RowCalculation::parse(&column.expression, |_| Ok(FieldKind::Number))
-            .is_ok_and(|calculation| {
-                calculation.outer_inputs().into_iter().any(|name| {
-                    names.measurements.contains_key(name)
-                        || schema
-                            .calculated_columns
-                            .iter()
-                            .zip(&result)
-                            .any(|(other, &per)| per && other.name == name)
-                })
-            });
+    for position in 0..schema.calculated_columns.len() {
+        let reading = parsed(schema, &names, position).is_ok_and(|calculation| {
+            calculation.outer_inputs().into_iter().any(|name| {
+                names.measurements.contains_key(name)
+                    || schema
+                        .calculated_columns
+                        .iter()
+                        .zip(&result)
+                        .any(|(other, &per)| per && other.name == name)
+            })
+        });
         result.push(reading);
     }
     result
@@ -102,7 +122,8 @@ pub fn per_reading(schema: &Schema) -> Vec<bool> {
 
 /// Check a schema's calculations against the columns it declares. Columns
 /// that only exist once scanned (folder and scan tags, or columns added
-/// later) are taken to hold numbers here and checked again when evaluated.
+/// later) are taken to hold whichever of numbers and text suits the
+/// calculation here, and are checked again when evaluated.
 pub fn check_schema(schema: &Schema) -> Result<()> {
     let names = Names::new(schema);
     let readings = per_reading(schema);
@@ -117,22 +138,17 @@ pub fn check_schema(schema: &Schema) -> Result<()> {
                 !readings[position] || !schema.fields.iter().any(|field| field.name == column.name),
                 "It gives a value per reading, so it cannot share its name with a measurement"
             );
-            let parsed = RowCalculation::parse(&column.expression, |name| {
+            let parsed = RowCalculation::parse_open(&column.expression, |name| {
                 match calculated.iter().position(|other| *other == name) {
                     Some(other) if other >= position => bail!(
                         "{name:?} is calculated {}; a calculation can only use columns \
                          calculated before it",
                         if other == position { "here" } else { "later" }
                     ),
-                    Some(_) => return Ok(FieldKind::Number),
+                    Some(_) => return Ok(Some(FieldKind::Number)),
                     None => {}
                 }
-                Ok(names
-                    .metadata
-                    .get(name)
-                    .or_else(|| names.measurements.get(name))
-                    .copied()
-                    .unwrap_or(FieldKind::Number))
+                Ok(names.kind(name))
             })?;
             ensure!(
                 matches!(parsed.kind()?, FieldKind::Number | FieldKind::Record),
@@ -186,11 +202,7 @@ pub fn measured_input(source: &Source, name: &str) -> Option<String> {
         .calculated_columns
         .iter()
         .position(|column| column.name == name)?;
-    let calculation =
-        RowCalculation::parse(&schema.calculated_columns[position].expression, |_| {
-            Ok(FieldKind::Number)
-        })
-        .ok()?;
+    let calculation = parsed(schema, &Names::new(schema), position).ok()?;
     calculation.inputs().iter().find_map(|input| {
         if source.tags.contains_key(input) {
             None
@@ -214,6 +226,25 @@ pub(crate) fn metadata_time(source: &Source, text: &str) -> Value {
         .ok()
         .and_then(|time| time.utc(source.time_zone()).ok())
         .map_or(Value::Missing, Value::Timestamp)
+}
+
+/// Whether `source` or its schema says what a metadata column holds.
+fn declares(source: &Source, names: &Names, name: &str) -> bool {
+    source.tag_types.contains_key(name) || names.metadata.contains_key(name)
+}
+
+/// The kind of `source`'s metadata column `name` in a calculation, from
+/// `kinds`, which [`input_kinds`] gives. `None` where it only seems to hold
+/// numbers, being blank or a folder's name such as `12`: such a value can be
+/// read as text too.
+pub(crate) fn metadata_kind(
+    source: &Source,
+    kinds: &BTreeMap<String, FieldKind>,
+    name: &str,
+) -> Option<FieldKind> {
+    let kind = kinds.get(name).copied()?;
+    (kind != FieldKind::Number || declares(source, &Names::new(&source.schema), name))
+        .then_some(kind)
 }
 
 /// How each metadata column reads in calculations: as the source or its
@@ -289,18 +320,18 @@ pub fn evaluate(
             continue;
         }
         let earlier = |name: &str| results.iter().find(|result| result.column == name);
-        let calculation = RowCalculation::parse(&column.expression, |name| {
+        let calculation = RowCalculation::parse_open(&column.expression, |name| {
             if earlier(name).is_some() {
-                return Ok(FieldKind::Number);
+                return Ok(Some(FieldKind::Number));
             }
             if let Some(field) = schema.fields.iter().find(|field| field.name == name) {
                 if !source.tags.contains_key(name) {
-                    return Ok(field.kind.field_kind());
+                    return Ok(Some(field.kind.field_kind()));
                 }
             }
             // A column not in the dataset (yet) reads as blank, and is
             // reported among the missing inputs.
-            Ok(kinds.get(name).copied().unwrap_or(FieldKind::Number))
+            Ok(metadata_kind(source, kinds, name))
         })
         .and_then(|calculation| {
             ensure!(
@@ -315,18 +346,17 @@ pub fn evaluate(
         let values: Vec<_> = calculation
             .inputs()
             .iter()
-            .map(|name| {
+            .zip(calculation.kinds())
+            .map(|(name, kind)| {
                 let text = earlier(name)
                     .map(|result| result.value.as_str())
                     .or_else(|| source.tags.get(name).map(String::as_str))
                     .unwrap_or("")
                     .trim();
-                let value = match kinds.get(name) {
+                let value = match kind {
                     _ if text.is_empty() => Value::Missing,
-                    Some(FieldKind::Text) if earlier(name).is_none() => Value::Text(text.into()),
-                    Some(FieldKind::Timestamp) if earlier(name).is_none() => {
-                        metadata_time(source, text)
-                    }
+                    FieldKind::Text => Value::Text(text.into()),
+                    FieldKind::Timestamp => metadata_time(source, text),
                     _ => crate::model::parse_metadata_number(text)
                         .map_or(Value::Missing, Value::Number),
                 };

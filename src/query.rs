@@ -1045,19 +1045,77 @@ pub fn table_filter_kind(
 pub struct RowCalculation {
     expression: expression::Expression,
     inputs: Vec<String>,
+    /// Each input's kind, in the order of `inputs`.
+    kinds: Vec<FieldKind>,
 }
 
+/// The most columns of an unknown kind tried both as numbers and as text.
+const MAX_UNKNOWN: usize = 8;
+
 impl RowCalculation {
+    /// Parse `text` as [`RowCalculation::parse`] does, where some kinds are
+    /// not known, such as a folder tag's before its folders are read. Those
+    /// columns are taken to hold numbers, or if the calculation cannot use
+    /// them as numbers, such as one that compares a folder's name with quoted
+    /// text, as few of them as will do are taken to hold text.
+    pub fn parse_open(
+        text: &str,
+        kind_of: impl Fn(&str) -> Result<Option<FieldKind>>,
+    ) -> Result<Self> {
+        let unknown = std::cell::RefCell::new(Vec::<String>::new());
+        // `texts` has a bit set for each unknown column taken as text.
+        let parse = |texts: u32| {
+            Self::parse(text, |name| {
+                if let Some(kind) = kind_of(name)? {
+                    return Ok(kind);
+                }
+                let mut unknown = unknown.borrow_mut();
+                let at = unknown.iter().position(|other| other == name);
+                let at = at.unwrap_or_else(|| {
+                    unknown.push(name.to_owned());
+                    unknown.len() - 1
+                });
+                Ok(if at < MAX_UNKNOWN && (texts >> at) & 1 == 1 {
+                    FieldKind::Text
+                } else {
+                    FieldKind::Number
+                })
+            })
+            .and_then(|calculation| {
+                calculation.kind()?;
+                Ok(calculation)
+            })
+        };
+        let first = match parse(0) {
+            Ok(calculation) => return Ok(calculation),
+            Err(error) => error,
+        };
+        // An attempt may stop before it reaches every column.
+        let mut tried = 0;
+        loop {
+            let found = unknown.borrow().len().min(MAX_UNKNOWN);
+            if found == tried {
+                return Err(first);
+            }
+            tried = found;
+            let mut choices: Vec<u32> = (1..1u32 << found).collect();
+            choices.sort_by_key(|texts| texts.count_ones());
+            if let Some(calculation) = choices.into_iter().find_map(|texts| parse(texts).ok()) {
+                return Ok(calculation);
+            }
+        }
+    }
+
     /// Parse `text`, asking `kind_of` for the kind of each column it names.
     pub fn parse(text: &str, kind_of: impl Fn(&str) -> Result<FieldKind>) -> Result<Self> {
-        let inputs = std::cell::RefCell::new(Vec::<String>::new());
+        let inputs = std::cell::RefCell::new(Vec::<(String, FieldKind)>::new());
         let expression = expression::Expression::parse(text, |name| {
             let kind = kind_of(name)?;
             let mut inputs = inputs.borrow_mut();
-            let slot = match inputs.iter().position(|input| input == name) {
+            let slot = match inputs.iter().position(|(input, _)| input == name) {
                 Some(slot) => slot,
                 None => {
-                    inputs.push(name.to_owned());
+                    inputs.push((name.to_owned(), kind));
                     inputs.len() - 1
                 }
             };
@@ -1070,9 +1128,11 @@ impl RowCalculation {
                  calculated column instead"
             );
         }
+        let (inputs, kinds) = inputs.into_inner().into_iter().unzip();
         Ok(Self {
             expression,
-            inputs: inputs.into_inner(),
+            inputs,
+            kinds,
         })
     }
 
@@ -1102,6 +1162,11 @@ impl RowCalculation {
     /// The columns the expression reads, in the order `eval` takes them.
     pub fn inputs(&self) -> &[String] {
         &self.inputs
+    }
+
+    /// The kind each of `inputs` is read as.
+    pub fn kinds(&self) -> &[FieldKind] {
+        &self.kinds
     }
 
     /// Evaluate with one value per input. Missing inputs, and results that
@@ -1138,7 +1203,10 @@ pub(crate) fn source_summaries(
         let inputs: Vec<_> = calculation
             .inputs()
             .iter()
-            .map(|input| crate::dataset::calculation_input(source, schema, shard, input, position))
+            .zip(calculation.kinds())
+            .map(|(input, &kind)| {
+                crate::dataset::calculation_input(source, schema, shard, (input, kind), position)
+            })
             .collect();
         let mut physical = physical_columns(inputs.iter());
         if physical.is_empty() {

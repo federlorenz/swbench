@@ -61,10 +61,17 @@ impl Readings {
     fn nearest(&self, time: i64, tolerance: i64, source: usize) -> f64 {
         let at = self.times.partition_point(|&t| t < time);
         // The closest earlier (or equal) and later readings of other sources.
+        // Of several at the same time, the first source's, whichever side of
+        // the row they are on, so that rows between them do not take turns
+        // among the sources.
         let earlier = (0..at)
             .rev()
             .take_while(|&i| time - self.times[i] <= tolerance)
-            .find(|&i| self.sources[i] != source);
+            .find(|&i| self.sources[i] != source)
+            .and_then(|found| {
+                let same_time = self.times[..at].partition_point(|&t| t < self.times[found]);
+                (same_time..=found).find(|&i| self.sources[i] != source)
+            });
         let later = (at..self.times.len())
             .take_while(|&i| self.times[i] - time <= tolerance)
             .find(|&i| self.sources[i] != source);

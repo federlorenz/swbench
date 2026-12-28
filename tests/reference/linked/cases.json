@@ -1,0 +1,2374 @@
+[
+ {
+  "name": "schema",
+  "dataset": "trial",
+  "steps": [],
+  "columns": [
+   "gravimetric",
+   "factor",
+   "m_corrected",
+   "m_in_first"
+  ],
+  "stops": false
+ },
+ {
+  "name": "calculated",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 60.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x0",
+      "expression": "m_pm - mean(m_pm)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x1",
+      "expression": "(m_pm + 2) * m_co ** 2 - m_co % 0.7",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x2",
+      "expression": "(1 - m_co) % 1.5",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x3",
+      "expression": "-m_co ** 2",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x4",
+      "expression": "2 ** 3 ** 0.5 + 10 - 4 - m_pm",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x5",
+      "expression": "m_pm / m_co",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x6",
+      "expression": "sum(m_pm) / count(m_co) + max(m_co) - min(m_pm)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x7",
+      "expression": "if(m_pm > mean(m_pm), 1, 0)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x8",
+      "expression": "if(is_missing(m_co), m_pm, m_co)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x9",
+      "expression": "if(m_co == 0, 0, m_pm / m_co)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x10",
+      "expression": "if((home == 'H1') & ~(place == 'outdoor'), 1, 2)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x11",
+      "expression": "if((m_pm > 20) & (m_co > 3), 1, 0)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x12",
+      "expression": "if((m_pm > 20) | (m_co > 3), 1, 0)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x13",
+      "expression": "if(m_flag == 'cooking', 1, 0)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x14",
+      "expression": "(timestamp - installed_at) / minutes(1)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x15",
+      "expression": "(timestamp + hours(m_co) - days(1) - installed_at) / hours(1)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x16",
+      "expression": "elapsed / hours(1)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x17",
+      "expression": "if(elapsed > minutes(30), 1, 0)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x18",
+      "expression": "max(elapsed) / seconds(1)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x19",
+      "expression": "abs(m_co - 3) + sqrt(m_co) + ln(m_pm) + log10(m_pm) + exp(m_co / 10)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x20",
+      "expression": "floor(m_co) + 10 * ceil(m_co) + 100 * round(m_co + 0.1)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x21",
+      "expression": "sin(m_co) * cos(m_co) + tan(m_co / 10)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Calculate": {
+      "target": "x22",
+      "expression": "hour(timestamp)",
+      "kind": "number"
+     }
+    }
+   },
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 40.0
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "x0",
+   "x1",
+   "x2",
+   "x3",
+   "x4",
+   "x5",
+   "x6",
+   "x7",
+   "x8",
+   "x9",
+   "x10",
+   "x11",
+   "x12",
+   "x13",
+   "x14",
+   "x15",
+   "x16",
+   "x17",
+   "x18",
+   "x19",
+   "x20",
+   "x21",
+   "x22"
+  ],
+  "stops": false
+ },
+ {
+  "name": "matched",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 30.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y0",
+      "column": "m_pm",
+      "mode": "nearest",
+      "tolerance_ms": 30000,
+      "time": "timestamp"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y1",
+      "column": "m_pm",
+      "mode": "nearest",
+      "tolerance_ms": 60000,
+      "time": "timestamp",
+      "from": {
+       "column": "place",
+       "value": "outdoor"
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y2",
+      "column": "m_pm",
+      "mode": "nearest",
+      "tolerance_ms": 300000,
+      "time": "timestamp",
+      "same": "home"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y3",
+      "column": "m_pm",
+      "mode": "nearest",
+      "tolerance_ms": 7200000,
+      "time": "timestamp",
+      "same": "home",
+      "from": {
+       "column": "place",
+       "value": "outdoor"
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y4",
+      "column": "m_pm",
+      "mode": "nearest",
+      "tolerance_ms": 7200000,
+      "time": "timestamp"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y5",
+      "column": "m_pm",
+      "mode": "mean",
+      "tolerance_ms": 30000,
+      "time": "timestamp"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y6",
+      "column": "m_pm",
+      "mode": "mean",
+      "tolerance_ms": 60000,
+      "time": "timestamp",
+      "from": {
+       "column": "place",
+       "value": "outdoor"
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y7",
+      "column": "m_pm",
+      "mode": "mean",
+      "tolerance_ms": 300000,
+      "time": "timestamp",
+      "same": "home"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y8",
+      "column": "m_pm",
+      "mode": "mean",
+      "tolerance_ms": 7200000,
+      "time": "timestamp",
+      "same": "home",
+      "from": {
+       "column": "place",
+       "value": "outdoor"
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y9",
+      "column": "m_pm",
+      "mode": "mean",
+      "tolerance_ms": 7200000,
+      "time": "timestamp"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y10",
+      "column": "m_co",
+      "mode": "nearest",
+      "tolerance_ms": 30000,
+      "time": "timestamp"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y11",
+      "column": "m_co",
+      "mode": "nearest",
+      "tolerance_ms": 60000,
+      "time": "timestamp",
+      "from": {
+       "column": "place",
+       "value": "outdoor"
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y12",
+      "column": "m_co",
+      "mode": "nearest",
+      "tolerance_ms": 300000,
+      "time": "timestamp",
+      "same": "home"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y13",
+      "column": "m_co",
+      "mode": "nearest",
+      "tolerance_ms": 7200000,
+      "time": "timestamp",
+      "same": "home",
+      "from": {
+       "column": "place",
+       "value": "outdoor"
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y14",
+      "column": "m_co",
+      "mode": "nearest",
+      "tolerance_ms": 7200000,
+      "time": "timestamp"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y15",
+      "column": "m_co",
+      "mode": "mean",
+      "tolerance_ms": 30000,
+      "time": "timestamp"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y16",
+      "column": "m_co",
+      "mode": "mean",
+      "tolerance_ms": 60000,
+      "time": "timestamp",
+      "from": {
+       "column": "place",
+       "value": "outdoor"
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y17",
+      "column": "m_co",
+      "mode": "mean",
+      "tolerance_ms": 300000,
+      "time": "timestamp",
+      "same": "home"
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y18",
+      "column": "m_co",
+      "mode": "mean",
+      "tolerance_ms": 7200000,
+      "time": "timestamp",
+      "same": "home",
+      "from": {
+       "column": "place",
+       "value": "outdoor"
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Match": {
+      "target": "y19",
+      "column": "m_co",
+      "mode": "mean",
+      "tolerance_ms": 7200000,
+      "time": "timestamp"
+     }
+    }
+   }
+  ],
+  "columns": [
+   "y0",
+   "y1",
+   "y2",
+   "y3",
+   "y4",
+   "y5",
+   "y6",
+   "y7",
+   "y8",
+   "y9",
+   "y10",
+   "y11",
+   "y12",
+   "y13",
+   "y14",
+   "y15",
+   "y16",
+   "y17",
+   "y18",
+   "y19"
+  ],
+  "stops": false
+ },
+ {
+  "name": "before_first",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "visits.swb",
+       "pairs": [
+        {
+         "column": "home",
+         "other": "v_house",
+         "rule": "equal"
+        },
+        {
+         "column": "timestamp",
+         "other": "timestamp",
+         "rule": "at_or_before",
+         "within": 1800000.0
+        }
+       ],
+       "several": {
+        "first": {
+         "by": "v_score"
+        }
+       },
+       "once": false,
+       "columns": [
+        {
+         "column": "timestamp",
+         "name": "z0",
+         "kind": "datetime"
+        },
+        {
+         "column": "v_who",
+         "name": "z1",
+         "kind": "text"
+        },
+        {
+         "column": "v_length",
+         "name": "z2",
+         "kind": "number"
+        },
+        {
+         "column": "v_score",
+         "name": "z3",
+         "kind": "number"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3"
+  ],
+  "stops": false
+ },
+ {
+  "name": "after_first",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "visits.swb",
+       "pairs": [
+        {
+         "column": "home",
+         "other": "v_house",
+         "rule": "equal"
+        },
+        {
+         "column": "timestamp",
+         "other": "timestamp",
+         "rule": "at_or_after"
+        }
+       ],
+       "several": {
+        "first": {
+         "by": "v_score"
+        }
+       },
+       "once": false,
+       "columns": [
+        {
+         "column": "timestamp",
+         "name": "z0",
+         "kind": "datetime"
+        },
+        {
+         "column": "v_who",
+         "name": "z1",
+         "kind": "text"
+        },
+        {
+         "column": "v_length",
+         "name": "z2",
+         "kind": "number"
+        },
+        {
+         "column": "v_score",
+         "name": "z3",
+         "kind": "number"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3"
+  ],
+  "stops": false
+ },
+ {
+  "name": "near_summary",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "visits.swb",
+       "pairs": [
+        {
+         "column": "home",
+         "other": "v_house",
+         "rule": "equal"
+        },
+        {
+         "column": "timestamp",
+         "other": "timestamp",
+         "rule": "nearest",
+         "within": 300000.0
+        }
+       ],
+       "several": "summarise",
+       "once": false,
+       "columns": [
+        {
+         "column": "v_score",
+         "name": "z0",
+         "kind": "number",
+         "summary": "count"
+        },
+        {
+         "column": "v_score",
+         "name": "z1",
+         "kind": "number",
+         "summary": "mean"
+        },
+        {
+         "column": "v_score",
+         "name": "z2",
+         "kind": "number",
+         "summary": "median"
+        },
+        {
+         "column": "v_score",
+         "name": "z3",
+         "kind": "number",
+         "summary": "min"
+        },
+        {
+         "column": "v_score",
+         "name": "z4",
+         "kind": "number",
+         "summary": "max"
+        },
+        {
+         "column": "v_score",
+         "name": "z5",
+         "kind": "number",
+         "summary": "sum"
+        },
+        {
+         "column": "v_score",
+         "name": "z6",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "v_who",
+         "name": "z7",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "v_who",
+         "name": "z8",
+         "kind": "number",
+         "summary": "count"
+        },
+        {
+         "column": "timestamp",
+         "name": "z9",
+         "kind": "datetime",
+         "summary": "min"
+        },
+        {
+         "column": "timestamp",
+         "name": "z10",
+         "kind": "datetime",
+         "summary": "max"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3",
+   "z4",
+   "z5",
+   "z6",
+   "z7",
+   "z8",
+   "z9",
+   "z10"
+  ],
+  "stops": false
+ },
+ {
+  "name": "near_repeat",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "visits.swb",
+       "pairs": [
+        {
+         "column": "home",
+         "other": "v_house",
+         "rule": "equal"
+        },
+        {
+         "column": "timestamp",
+         "other": "timestamp",
+         "rule": "nearest"
+        }
+       ],
+       "several": "repeat",
+       "once": false,
+       "columns": [
+        {
+         "column": "timestamp",
+         "name": "z0",
+         "kind": "datetime"
+        },
+        {
+         "column": "v_who",
+         "name": "z1",
+         "kind": "text"
+        },
+        {
+         "column": "v_length",
+         "name": "z2",
+         "kind": "number"
+        },
+        {
+         "column": "v_score",
+         "name": "z3",
+         "kind": "number"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3"
+  ],
+  "stops": false
+ },
+ {
+  "name": "near_stops",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "visits.swb",
+       "pairs": [
+        {
+         "column": "home",
+         "other": "v_house",
+         "rule": "equal"
+        },
+        {
+         "column": "timestamp",
+         "other": "timestamp",
+         "rule": "nearest"
+        }
+       ],
+       "several": "stop",
+       "once": false,
+       "columns": [
+        {
+         "column": "timestamp",
+         "name": "z0",
+         "kind": "datetime"
+        },
+        {
+         "column": "v_who",
+         "name": "z1",
+         "kind": "text"
+        },
+        {
+         "column": "v_length",
+         "name": "z2",
+         "kind": "number"
+        },
+        {
+         "column": "v_score",
+         "name": "z3",
+         "kind": "number"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3"
+  ],
+  "stops": true
+ },
+ {
+  "name": "before_summary",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "visits.swb",
+       "pairs": [
+        {
+         "column": "timestamp",
+         "other": "timestamp",
+         "rule": "at_or_before",
+         "within": 1800000.0
+        }
+       ],
+       "several": "summarise",
+       "once": false,
+       "columns": [
+        {
+         "column": "v_score",
+         "name": "z0",
+         "kind": "number",
+         "summary": "count"
+        },
+        {
+         "column": "v_score",
+         "name": "z1",
+         "kind": "number",
+         "summary": "mean"
+        },
+        {
+         "column": "v_score",
+         "name": "z2",
+         "kind": "number",
+         "summary": "median"
+        },
+        {
+         "column": "v_score",
+         "name": "z3",
+         "kind": "number",
+         "summary": "min"
+        },
+        {
+         "column": "v_score",
+         "name": "z4",
+         "kind": "number",
+         "summary": "max"
+        },
+        {
+         "column": "v_score",
+         "name": "z5",
+         "kind": "number",
+         "summary": "sum"
+        },
+        {
+         "column": "v_score",
+         "name": "z6",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "v_who",
+         "name": "z7",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "v_who",
+         "name": "z8",
+         "kind": "number",
+         "summary": "count"
+        },
+        {
+         "column": "timestamp",
+         "name": "z9",
+         "kind": "datetime",
+         "summary": "min"
+        },
+        {
+         "column": "timestamp",
+         "name": "z10",
+         "kind": "datetime",
+         "summary": "max"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3",
+   "z4",
+   "z5",
+   "z6",
+   "z7",
+   "z8",
+   "z9",
+   "z10"
+  ],
+  "stops": false
+ },
+ {
+  "name": "two_orders",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "visits.swb",
+       "pairs": [
+        {
+         "column": "timestamp",
+         "other": "timestamp",
+         "rule": "at_or_before"
+        },
+        {
+         "column": "m_co",
+         "other": "v_score",
+         "rule": "at_or_after",
+         "within": 1.5
+        },
+        {
+         "column": "m_co",
+         "other": "v_length",
+         "rule": "nearest",
+         "within": 1.0
+        }
+       ],
+       "several": "summarise",
+       "once": false,
+       "columns": [
+        {
+         "column": "v_score",
+         "name": "z0",
+         "kind": "number",
+         "summary": "count"
+        },
+        {
+         "column": "v_score",
+         "name": "z1",
+         "kind": "number",
+         "summary": "mean"
+        },
+        {
+         "column": "v_score",
+         "name": "z2",
+         "kind": "number",
+         "summary": "median"
+        },
+        {
+         "column": "v_score",
+         "name": "z3",
+         "kind": "number",
+         "summary": "min"
+        },
+        {
+         "column": "v_score",
+         "name": "z4",
+         "kind": "number",
+         "summary": "max"
+        },
+        {
+         "column": "v_score",
+         "name": "z5",
+         "kind": "number",
+         "summary": "sum"
+        },
+        {
+         "column": "v_score",
+         "name": "z6",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "v_who",
+         "name": "z7",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "v_who",
+         "name": "z8",
+         "kind": "number",
+         "summary": "count"
+        },
+        {
+         "column": "timestamp",
+         "name": "z9",
+         "kind": "datetime",
+         "summary": "min"
+        },
+        {
+         "column": "timestamp",
+         "name": "z10",
+         "kind": "datetime",
+         "summary": "max"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3",
+   "z4",
+   "z5",
+   "z6",
+   "z7",
+   "z8",
+   "z9",
+   "z10"
+  ],
+  "stops": false
+ },
+ {
+  "name": "smallest",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "visits.swb",
+       "pairs": [
+        {
+         "column": "home",
+         "other": "v_house",
+         "rule": "equal"
+        }
+       ],
+       "several": {
+        "smallest": {
+         "of": "abs(this.m_co - other.v_score) + (this.timestamp - other.timestamp) / days(100)"
+        }
+       },
+       "once": false,
+       "columns": [
+        {
+         "column": "timestamp",
+         "name": "z0",
+         "kind": "datetime"
+        },
+        {
+         "column": "v_who",
+         "name": "z1",
+         "kind": "text"
+        },
+        {
+         "column": "v_length",
+         "name": "z2",
+         "kind": "number"
+        },
+        {
+         "column": "v_score",
+         "name": "z3",
+         "kind": "number"
+        }
+       ],
+       "condition": "this.timestamp - other.timestamp >= minutes(0) & this.m_co >= 0 & other.v_score > 0"
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3"
+  ],
+  "stops": false
+ },
+ {
+  "name": "formula",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "visits.swb",
+       "pairs": [],
+       "several": "summarise",
+       "once": false,
+       "columns": [
+        {
+         "column": "v_score",
+         "name": "z0",
+         "kind": "number",
+         "summary": "count"
+        },
+        {
+         "column": "v_score",
+         "name": "z1",
+         "kind": "number",
+         "summary": "mean"
+        },
+        {
+         "column": "v_score",
+         "name": "z2",
+         "kind": "number",
+         "summary": "median"
+        },
+        {
+         "column": "v_score",
+         "name": "z3",
+         "kind": "number",
+         "summary": "min"
+        },
+        {
+         "column": "v_score",
+         "name": "z4",
+         "kind": "number",
+         "summary": "max"
+        },
+        {
+         "column": "v_score",
+         "name": "z5",
+         "kind": "number",
+         "summary": "sum"
+        },
+        {
+         "column": "v_score",
+         "name": "z6",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "v_who",
+         "name": "z7",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "v_who",
+         "name": "z8",
+         "kind": "number",
+         "summary": "count"
+        },
+        {
+         "column": "timestamp",
+         "name": "z9",
+         "kind": "datetime",
+         "summary": "min"
+        },
+        {
+         "column": "timestamp",
+         "name": "z10",
+         "kind": "datetime",
+         "summary": "max"
+        }
+       ],
+       "condition": "date(this.timestamp) == date(other.timestamp) & this.m_co > other.v_length"
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3",
+   "z4",
+   "z5",
+   "z6",
+   "z7",
+   "z8",
+   "z9",
+   "z10"
+  ],
+  "stops": false
+ },
+ {
+  "name": "once_stops",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "visits.swb",
+       "pairs": [
+        {
+         "column": "home",
+         "other": "v_house",
+         "rule": "equal"
+        },
+        {
+         "column": "timestamp",
+         "other": "timestamp",
+         "rule": "at_or_before",
+         "within": 1800000.0
+        }
+       ],
+       "several": {
+        "first": {
+         "by": "v_score"
+        }
+       },
+       "once": true,
+       "columns": [
+        {
+         "column": "timestamp",
+         "name": "z0",
+         "kind": "datetime"
+        },
+        {
+         "column": "v_who",
+         "name": "z1",
+         "kind": "text"
+        },
+        {
+         "column": "v_length",
+         "name": "z2",
+         "kind": "number"
+        },
+        {
+         "column": "v_score",
+         "name": "z3",
+         "kind": "number"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3"
+  ],
+  "stops": true
+ },
+ {
+  "name": "text_last",
+  "dataset": "visits",
+  "steps": [
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "homes.swb",
+       "pairs": [
+        {
+         "column": "v_house",
+         "other": "h_house",
+         "rule": "equal"
+        }
+       ],
+       "several": {
+        "last": {
+         "by": "timestamp"
+        }
+       },
+       "once": false,
+       "columns": [
+        {
+         "column": "timestamp",
+         "name": "z0",
+         "kind": "datetime"
+        },
+        {
+         "column": "h_village",
+         "name": "z1",
+         "kind": "text"
+        },
+        {
+         "column": "h_house",
+         "name": "z2",
+         "kind": "text"
+        },
+        {
+         "column": "h_people",
+         "name": "z3",
+         "kind": "number"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3"
+  ],
+  "stops": false
+ },
+ {
+  "name": "text_stops",
+  "dataset": "visits",
+  "steps": [
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "homes.swb",
+       "pairs": [
+        {
+         "column": "v_house",
+         "other": "h_house",
+         "rule": "equal"
+        }
+       ],
+       "several": "stop",
+       "once": false,
+       "columns": [
+        {
+         "column": "timestamp",
+         "name": "z0",
+         "kind": "datetime"
+        },
+        {
+         "column": "h_village",
+         "name": "z1",
+         "kind": "text"
+        },
+        {
+         "column": "h_house",
+         "name": "z2",
+         "kind": "text"
+        },
+        {
+         "column": "h_people",
+         "name": "z3",
+         "kind": "number"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3"
+  ],
+  "stops": true
+ },
+ {
+  "name": "number_repeat",
+  "dataset": "visits",
+  "steps": [
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "homes.swb",
+       "pairs": [
+        {
+         "column": "v_length",
+         "other": "h_code",
+         "rule": "equal"
+        }
+       ],
+       "several": "repeat",
+       "once": false,
+       "columns": [
+        {
+         "column": "timestamp",
+         "name": "z0",
+         "kind": "datetime"
+        },
+        {
+         "column": "h_village",
+         "name": "z1",
+         "kind": "text"
+        },
+        {
+         "column": "h_house",
+         "name": "z2",
+         "kind": "text"
+        },
+        {
+         "column": "h_people",
+         "name": "z3",
+         "kind": "number"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3"
+  ],
+  "stops": false
+ },
+ {
+  "name": "number_text",
+  "dataset": "visits",
+  "steps": [
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "homes.swb",
+       "pairs": [
+        {
+         "column": "v_length",
+         "other": "h_house",
+         "rule": "equal"
+        }
+       ],
+       "several": "summarise",
+       "once": false,
+       "columns": [
+        {
+         "column": "h_people",
+         "name": "z0",
+         "kind": "number",
+         "summary": "count"
+        },
+        {
+         "column": "h_people",
+         "name": "z1",
+         "kind": "number",
+         "summary": "mean"
+        },
+        {
+         "column": "h_people",
+         "name": "z2",
+         "kind": "number",
+         "summary": "median"
+        },
+        {
+         "column": "h_people",
+         "name": "z3",
+         "kind": "number",
+         "summary": "min"
+        },
+        {
+         "column": "h_people",
+         "name": "z4",
+         "kind": "number",
+         "summary": "max"
+        },
+        {
+         "column": "h_people",
+         "name": "z5",
+         "kind": "number",
+         "summary": "sum"
+        },
+        {
+         "column": "h_people",
+         "name": "z6",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "h_village",
+         "name": "z7",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "h_house",
+         "name": "z8",
+         "kind": "text",
+         "summary": "list"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3",
+   "z4",
+   "z5",
+   "z6",
+   "z7",
+   "z8"
+  ],
+  "stops": false
+ },
+ {
+  "name": "either",
+  "dataset": "visits",
+  "steps": [
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "homes.swb",
+       "pairs": [],
+       "several": "repeat",
+       "once": false,
+       "columns": [
+        {
+         "column": "timestamp",
+         "name": "z0",
+         "kind": "datetime"
+        },
+        {
+         "column": "h_village",
+         "name": "z1",
+         "kind": "text"
+        },
+        {
+         "column": "h_house",
+         "name": "z2",
+         "kind": "text"
+        },
+        {
+         "column": "h_people",
+         "name": "z3",
+         "kind": "number"
+        }
+       ],
+       "condition": "this.v_house == other.h_house | this.v_length == other.h_people"
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3"
+  ],
+  "stops": false
+ },
+ {
+  "name": "lowered",
+  "dataset": "visits",
+  "steps": [
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "homes.swb",
+       "pairs": [],
+       "several": "summarise",
+       "once": false,
+       "columns": [
+        {
+         "column": "h_people",
+         "name": "z0",
+         "kind": "number",
+         "summary": "count"
+        },
+        {
+         "column": "h_people",
+         "name": "z1",
+         "kind": "number",
+         "summary": "mean"
+        },
+        {
+         "column": "h_people",
+         "name": "z2",
+         "kind": "number",
+         "summary": "median"
+        },
+        {
+         "column": "h_people",
+         "name": "z3",
+         "kind": "number",
+         "summary": "min"
+        },
+        {
+         "column": "h_people",
+         "name": "z4",
+         "kind": "number",
+         "summary": "max"
+        },
+        {
+         "column": "h_people",
+         "name": "z5",
+         "kind": "number",
+         "summary": "sum"
+        },
+        {
+         "column": "h_people",
+         "name": "z6",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "h_village",
+         "name": "z7",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "h_house",
+         "name": "z8",
+         "kind": "text",
+         "summary": "list"
+        }
+       ],
+       "condition": "lower(this.v_house) == lower(other.h_house)"
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3",
+   "z4",
+   "z5",
+   "z6",
+   "z7",
+   "z8"
+  ],
+  "stops": false
+ },
+ {
+  "name": "way_summary",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "homes.swb",
+       "pairs": [],
+       "several": "summarise",
+       "once": false,
+       "columns": [
+        {
+         "column": "h_people",
+         "name": "z0",
+         "kind": "number",
+         "summary": "count"
+        },
+        {
+         "column": "h_people",
+         "name": "z1",
+         "kind": "number",
+         "summary": "mean"
+        },
+        {
+         "column": "h_people",
+         "name": "z2",
+         "kind": "number",
+         "summary": "median"
+        },
+        {
+         "column": "h_people",
+         "name": "z3",
+         "kind": "number",
+         "summary": "min"
+        },
+        {
+         "column": "h_people",
+         "name": "z4",
+         "kind": "number",
+         "summary": "max"
+        },
+        {
+         "column": "h_people",
+         "name": "z5",
+         "kind": "number",
+         "summary": "sum"
+        },
+        {
+         "column": "h_people",
+         "name": "z6",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "h_village",
+         "name": "z7",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "h_house",
+         "name": "z8",
+         "kind": "text",
+         "summary": "list"
+        }
+       ],
+       "through": [
+        {
+         "dataset": "visits.swb",
+         "pairs": [
+          {
+           "column": "home",
+           "other": "v_house",
+           "rule": "equal"
+          },
+          {
+           "column": "timestamp",
+           "other": "timestamp",
+           "rule": "at_or_before"
+          }
+         ],
+         "several": "stop"
+        },
+        {
+         "dataset": "homes.swb",
+         "pairs": [
+          {
+           "column": "v_length",
+           "other": "h_code",
+           "rule": "equal"
+          }
+         ],
+         "several": "stop"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3",
+   "z4",
+   "z5",
+   "z6",
+   "z7",
+   "z8"
+  ],
+  "stops": false
+ },
+ {
+  "name": "way_last",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "homes.swb",
+       "pairs": [],
+       "several": "summarise",
+       "once": false,
+       "columns": [
+        {
+         "column": "h_people",
+         "name": "z0",
+         "kind": "number",
+         "summary": "count"
+        },
+        {
+         "column": "h_people",
+         "name": "z1",
+         "kind": "number",
+         "summary": "mean"
+        },
+        {
+         "column": "h_people",
+         "name": "z2",
+         "kind": "number",
+         "summary": "median"
+        },
+        {
+         "column": "h_people",
+         "name": "z3",
+         "kind": "number",
+         "summary": "min"
+        },
+        {
+         "column": "h_people",
+         "name": "z4",
+         "kind": "number",
+         "summary": "max"
+        },
+        {
+         "column": "h_people",
+         "name": "z5",
+         "kind": "number",
+         "summary": "sum"
+        },
+        {
+         "column": "h_people",
+         "name": "z6",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "h_village",
+         "name": "z7",
+         "kind": "text",
+         "summary": "list"
+        },
+        {
+         "column": "h_house",
+         "name": "z8",
+         "kind": "text",
+         "summary": "list"
+        }
+       ],
+       "through": [
+        {
+         "dataset": "visits.swb",
+         "pairs": [
+          {
+           "column": "home",
+           "other": "v_house",
+           "rule": "equal"
+          }
+         ],
+         "several": {
+          "last": {
+           "by": "v_length"
+          }
+         }
+        },
+        {
+         "dataset": "homes.swb",
+         "pairs": [
+          {
+           "column": "v_length",
+           "other": "h_code",
+           "rule": "equal"
+          }
+         ],
+         "several": {
+          "last": {
+           "by": "h_people"
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3",
+   "z4",
+   "z5",
+   "z6",
+   "z7",
+   "z8"
+  ],
+  "stops": false
+ },
+ {
+  "name": "way_repeat",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "homes.swb",
+       "pairs": [],
+       "several": "repeat",
+       "once": false,
+       "columns": [
+        {
+         "column": "timestamp",
+         "name": "z0",
+         "kind": "datetime"
+        },
+        {
+         "column": "h_village",
+         "name": "z1",
+         "kind": "text"
+        },
+        {
+         "column": "h_house",
+         "name": "z2",
+         "kind": "text"
+        },
+        {
+         "column": "h_people",
+         "name": "z3",
+         "kind": "number"
+        }
+       ],
+       "through": [
+        {
+         "dataset": "visits.swb",
+         "pairs": [
+          {
+           "column": "home",
+           "other": "v_house",
+           "rule": "equal"
+          },
+          {
+           "column": "timestamp",
+           "other": "timestamp",
+           "rule": "nearest"
+          }
+         ],
+         "several": "stop"
+        },
+        {
+         "dataset": "homes.swb",
+         "pairs": [
+          {
+           "column": "v_house",
+           "other": "h_house",
+           "rule": "equal"
+          }
+         ],
+         "several": "stop"
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3"
+  ],
+  "stops": false
+ },
+ {
+  "name": "way_first",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "add_filter",
+    "filter": {
+     "field": "m_pm",
+     "condition": {
+      "Lt": {
+       "Number": 15.0
+      }
+     }
+    }
+   },
+   {
+    "operation": "column_values",
+    "edit": {
+     "Link": {
+      "link": {
+       "dataset": "homes.swb",
+       "pairs": [],
+       "several": {
+        "first": {
+         "by": "timestamp"
+        }
+       },
+       "once": false,
+       "columns": [
+        {
+         "column": "timestamp",
+         "name": "z0",
+         "kind": "datetime"
+        },
+        {
+         "column": "h_village",
+         "name": "z1",
+         "kind": "text"
+        },
+        {
+         "column": "h_house",
+         "name": "z2",
+         "kind": "text"
+        },
+        {
+         "column": "h_people",
+         "name": "z3",
+         "kind": "number"
+        }
+       ],
+       "through": [
+        {
+         "dataset": "visits.swb",
+         "pairs": [
+          {
+           "column": "home",
+           "other": "v_house",
+           "rule": "equal"
+          }
+         ],
+         "several": {
+          "first": {
+           "by": "v_score"
+          }
+         }
+        },
+        {
+         "dataset": "homes.swb",
+         "pairs": [
+          {
+           "column": "v_length",
+           "other": "h_people",
+           "rule": "nearest"
+          }
+         ],
+         "several": {
+          "first": {
+           "by": "timestamp"
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "columns": [
+   "z0",
+   "z1",
+   "z2",
+   "z3"
+  ],
+  "stops": false
+ }
+]

@@ -1567,7 +1567,8 @@ impl Matcher {
     }
 
     /// Put every match of a row with these values in `found`, in order. If
-    /// the link takes one of several and nothing decides, all are.
+    /// the link takes one of several and some tie, those are, or all of them
+    /// where every value that was to decide is blank.
     fn find_every(&mut self, inputs: &[Value], found: &mut Vec<u32>) -> Result<()> {
         found.clear();
         match self.look_up(inputs)? {
@@ -1717,38 +1718,32 @@ impl Matcher {
                 self.count_tries(rows.len())?;
                 let measure = self.measure.as_mut().context("No formula decides")?;
                 measure.take(inputs, self.zone);
-                let mut best: Option<(u32, f64)> = None;
-                let mut tied = false;
+                let mut best = None;
+                self.each.clear();
                 for &row in rows {
                     let Some(value) = amount(&measure.value(row)) else {
                         continue;
                     };
-                    if best.is_none_or(|(_, best)| value < best) {
-                        best = Some((row, value));
-                        tied = false;
-                    } else if best.is_some_and(|(_, best)| value == best) {
-                        tied = true;
+                    if best.is_none_or(|best| value < best) {
+                        best = Some(value);
+                        self.each.clear();
+                    }
+                    if best == Some(value) {
+                        self.each.push(row);
                     }
                 }
-                Ok(match best {
-                    Some((row, _)) if !tied => Found::One(row),
-                    _ => {
-                        self.each = rows.to_vec();
-                        self.each.sort_unstable();
-                        Found::Several
-                    }
-                })
+                Ok(self.decided(rows))
             }
             (Decide::By(column, highest), rows) => {
                 let values = &self.rows.values[*column];
-                let mut best: Option<(u32, &Value)> = None;
-                let mut tied = false;
+                let mut best: Option<&Value> = None;
+                self.each.clear();
                 for &row in rows {
                     let value = &values[row as usize];
                     if matches!(value, Value::Missing) {
                         continue;
                     }
-                    let order = best.map(|(_, best)| {
+                    let order = best.map(|best| {
                         let order = value.cmp(best);
                         if *highest {
                             order.reverse()
@@ -1758,23 +1753,30 @@ impl Matcher {
                     });
                     match order {
                         None | Some(std::cmp::Ordering::Less) => {
-                            best = Some((row, value));
-                            tied = false;
+                            best = Some(value);
+                            self.each.clear();
+                            self.each.push(row);
                         }
-                        Some(std::cmp::Ordering::Equal) => tied = true,
+                        Some(std::cmp::Ordering::Equal) => self.each.push(row),
                         Some(std::cmp::Ordering::Greater) => {}
                     }
                 }
-                Ok(match best {
-                    Some((row, _)) if !tied => Found::One(row),
-                    _ => {
-                        self.each = rows.to_vec();
-                        self.each.sort_unstable();
-                        Found::Several
-                    }
-                })
+                Ok(self.decided(rows))
             }
         }
+    }
+
+    /// What a rule that takes one of `rows` finds, once the best of them are
+    /// in `each`: none are if every value that was to decide is blank.
+    fn decided(&mut self, rows: &[u32]) -> Found {
+        if let [row] = self.each[..] {
+            return Found::One(row);
+        }
+        if self.each.is_empty() {
+            self.each.extend_from_slice(rows);
+        }
+        self.each.sort_unstable();
+        Found::Several
     }
 
     fn has_rest(&self) -> bool {
