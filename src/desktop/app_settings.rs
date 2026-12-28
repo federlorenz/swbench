@@ -16,6 +16,9 @@ pub(super) struct AppSettings {
     /// questions asked, under the columns' names.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub column_notes: bool,
+    /// Whether exports are saved without a record of how they were made.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_export_records: bool,
     /// Where map backgrounds are fetched from. Kept with the app, not in
     /// datasets, as a custom address may hold a private key.
     #[serde(skip_serializing_if = "MapTileSettings::is_default")]

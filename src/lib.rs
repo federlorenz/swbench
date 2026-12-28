@@ -11,6 +11,7 @@ pub mod demo;
 #[cfg(feature = "desktop")]
 pub mod desktop;
 pub mod duration;
+pub mod export_record;
 pub mod local_models;
 pub use dataset::Dataset;
 pub mod ingest;

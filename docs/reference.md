@@ -661,7 +661,7 @@ demo's views or how plots are drawn, draw them again with
      cannot share axes, says why and is not exported; the export checks
      again at the canvas size and writes nothing if a plot does not fit.
      The figure is drawn again when its dataset changes, such as after a
-     rescan.
+     rescan. Its [record](#export-records) covers each of its plots.
    - **History**: the figure's steps. Click a step to go to just before
      it, × to remove it (the first step, which holds the plots as made,
      stays); **Undo**, **Redo**, **Redo all** and **Break history** work as
@@ -719,7 +719,9 @@ demo's views or how plots are drawn, draw them again with
    averaging. **Export** saves the plot as shown with the applied settings:
    **PNG…** at the export DPI (recorded in the file), or **SVG…** at the
    canvas size, with text set in the chosen font, which the viewer needs
-   installed to match.
+   installed to match. **Save a record**, on by default, writes a text file
+   beside every export saying how it was made: see
+   [Export records](#export-records).
    Use **Canvas** to toggle major or minor gridlines (their colours are set
    under **Style**). The default is a white background with major gridlines.
    Click **Apply visual settings** to redraw the plot
@@ -948,6 +950,8 @@ demo's views or how plots are drawn, draw them again with
    String, Boolean, Datetime in milliseconds without a time zone (as shown
    on the table's clock; `timestamp_utc` is UTC) and Duration in
    milliseconds, in row groups of 65,536 rows. Otherwise it writes CSV.
+   Both write a [record](#export-records) beside the file, unless **Save a
+   record** is cleared.
    **Add column** inserts an empty text, numeric, boolean or datetime column. **Map column
    values** sets a column from typed conditions, with AND evaluated before OR.
    **Cast column values** turns numbers into text, into durations (read as
@@ -1475,6 +1479,48 @@ two-level rule, its complete inner windows and those in its span; and
 Gaps are found from the readings in time order, read in the table's
 order; a monitor whose rows are out of time order is read again, its
 times sorted.
+
+### Export records
+
+With **Save a record** ticked, as it is at first, exporting a plot, a
+combined figure, a view's table, or a Coverages View's map or CSV also writes
+a plain text file beside it: `figure-record.txt` beside `figure.png`. The
+tick box is by the export buttons (for tables, under **Tools → Export
+table…**), and one choice holds for all of them and is remembered. The record
+says:
+
+- the file it is of, when it was exported (in UTC) and by which version;
+- the dataset, its file and whether it had changes not saved in it, the view,
+  the schemas its files were read with and the columns they calculate, what
+  was left out when they were read, and the dataset's info text;
+- the filters shared from linked datasets that were in force, or why they
+  did not apply, with every value of each filter;
+- each step of the view in the order it applies, with the rows before and
+  after a filter, an aggregation or a link that repeats rows, the rows a link
+  found no match for, and the values that **Minimum completeness** left out;
+- for a plot, its type, columns, statistics, limits, log scales and reference
+  lines, and how many rows are not drawn because a plotted column is blank or
+  is at or below zero on a log axis; colours and fonts are not described;
+- for a combined figure, all this for each of its plots; for a coverage, its
+  settings; for a table, its columns;
+- the linked datasets, with the steps of a saved view that is linked;
+- every source file of the dataset and of those linked to it, with the first
+  16 characters of the BLAKE3 hash of its contents as read (`b3sum` gives the
+  same). A folder read as one source has one for all its files.
+
+It describes the steps as they stand: a filter since replaced or removed is
+not listed. It holds no readings, and names files as the dataset lists them,
+from the scanned folder down, not by their place on the computer. File names,
+filters, categories and info text can still name people or places, so read a
+record before sharing it.
+
+Exporting to the same name again replaces its record. A record of another
+export, such as of `figure.csv`, or a file that is not a record is never
+replaced: the new one is then named `figure-png-record.txt`. Counting rows
+can take as long as preparing the view did; it happens after the export is
+written, in the background for plots and figures. If the record cannot be
+written the export stays, and the message says why. The command line's
+exports, metadata and steps files have no record.
 
 ## File and folder dialogs
 

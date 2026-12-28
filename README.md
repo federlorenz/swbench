@@ -48,7 +48,7 @@ Point it at a folder of logfiles from your loggers, or sign in to your ODK serve
 - **One portable dataset file** (`.swb`) with the readings, metadata and every view, which opens on any computer without the original files.
 - Every change is an **undoable step**; saved views apply again to new data, and steps can be exported and applied to another dataset.
 - **Steps from an assistant:** ask a language model for a view's steps (the app downloads and runs suggested models on your computer, or asks a server you run or Anthropic's API), or copy a prompt into any chat assistant and paste its reply; the app checks the steps it proposes before applying them.
-- **Export** tables as CSV or Parquet (with typed columns, for Python and R), and plots and figures as PNG or SVG. The command line redraws a paper's tables and figures from the dataset.
+- **Export** tables as CSV or Parquet (with typed columns, for Python and R), and plots and figures as PNG or SVG. Each gets a **record** beside it: a text file with its source files, filters, steps, the rows each left and what is plotted. The command line redraws a paper's tables and figures from the dataset.
 - **Handles time zones properly**: each source keeps its own clock, and tables show source-local time or UTC.
 - **Works offline.** Your data stays in your files; the app goes online only when you ask it to, such as for a street map, an ODK server or an assistant.
 - **Built-in help, a demo dataset** with an example of every plot type, **and a demo project** of four linked datasets.

@@ -2,6 +2,7 @@
 //! of windows shaded by completeness and a summary, with the settings in
 //! the left sidebar.
 use super::{
+    exports::{record_choice, saved_message, RecordJob},
     plot_render::{
         export, render_bitmap, series_colors, CellGrid, ExportFormat, Figure, PanelLayout,
         PreparedPlot, SeriesColors,
@@ -11,6 +12,7 @@ use super::{
 };
 use crate::{
     coverage::{compute, Coverage, CoverageSettings},
+    export_record::Shown,
     model::{Revision, ELAPSED},
     plot_style::PlotStyle,
     plot_view::{PlotComponents, PlotGeneral, PlotSettings, PlotType, PlotVisual},
@@ -289,7 +291,8 @@ impl Desktop {
                     .button(format!("Map {}…", extension.to_uppercase()))
                     .clicked()
                 {
-                    let message = export_map(&shown, &plot, format);
+                    let record = self.record_job(record_of(&shown));
+                    let message = export_map(&shown, &plot, format, record);
                     self.open.coverage.message = message;
                 }
             }
@@ -304,10 +307,14 @@ impl Desktop {
                         1 => shown.windows_csv(),
                         _ => shown.gaps_csv(),
                     };
-                    self.open.coverage.message = save_csv(text, name);
+                    let record = self.record_job(record_of(&shown));
+                    self.open.coverage.message = save_csv(text, name, record);
                 }
             }
         });
+        if record_choice(ui, &mut self.app_settings.no_export_records) {
+            self.save_settings();
+        }
         if !self.open.coverage.message.is_empty() {
             ui.weak(&self.open.coverage.message);
         }
@@ -815,8 +822,21 @@ fn coverage_gaps(ui: &mut egui::Ui, coverage: &Coverage) {
     }
 }
 
+fn record_of(coverage: &Coverage) -> Shown {
+    Shown::Coverage {
+        settings: coverage.settings.clone(),
+        monitors: coverage.monitors.len(),
+        windows: coverage.windows.len(),
+    }
+}
+
 /// Export the map at its canvas size, as PNG at the export DPI or as SVG.
-fn export_map(coverage: &Coverage, plot: &PreparedPlot, format: ExportFormat) -> String {
+fn export_map(
+    coverage: &Coverage,
+    plot: &PreparedPlot,
+    format: ExportFormat,
+    record: Option<RecordJob>,
+) -> String {
     let extension = format.extension();
     let Some(mut path) = rfd::FileDialog::new()
         .set_title("Export coverage map")
@@ -853,12 +873,12 @@ fn export_map(coverage: &Coverage, plot: &PreparedPlot, format: ExportFormat) ->
         )
     });
     match written {
-        Ok(()) => format!("Saved the map to {}.", path.display()),
+        Ok(()) => saved_message(&path, &RecordJob::write(record, &path)),
         Err(error) => format!("Could not export the map. {error:#}"),
     }
 }
 
-fn save_csv(text: Result<String>, name: &str) -> String {
+fn save_csv(text: Result<String>, name: &str, record: Option<RecordJob>) -> String {
     let Some(mut path): Option<PathBuf> = rfd::FileDialog::new()
         .set_title("Export coverage")
         .add_filter("CSV", &["csv"])
@@ -877,7 +897,7 @@ fn save_csv(text: Result<String>, name: &str) -> String {
         std::fs::write(&path, text).with_context(|| format!("Could not write {}", path.display()))
     });
     match written {
-        Ok(()) => format!("Saved {}.", path.display()),
+        Ok(()) => saved_message(&path, &RecordJob::write(record, &path)),
         Err(error) => format!("{error:#}"),
     }
 }

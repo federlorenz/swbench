@@ -740,7 +740,8 @@ enum Finished {
     Proposed(String),
     Saved,
     /// A table exported to a CSV file.
-    Exported(PathBuf),
+    /// A table, and what became of its record.
+    Exported(PathBuf, exports::Recorded),
     TablePrepared(
         table_controls::TableVersion,
         Result<crate::query::ViewIndex>,
@@ -1664,8 +1665,8 @@ impl Desktop {
                 self.open.saved_form = self.saving_form.take();
                 self.status = "Saved.".into();
             }
-            Ok(Finished::Exported(path)) => {
-                self.status = format!("Exported the table to {}.", path.display());
+            Ok(Finished::Exported(path, recorded)) => {
+                self.status = exports::saved_message(&path, &recorded) + ".";
             }
             Ok(Finished::DatasetSaved(path)) => {
                 self.open.saved_form = self.saving_form.take();
@@ -2449,8 +2450,22 @@ mod table_tests {
         wait(&mut app);
         assert_eq!(
             app.status,
-            format!("Exported the table to {}.", path.display())
+            format!(
+                "Saved {}, with its record table-record.txt.",
+                path.display()
+            )
         );
+        let record = std::fs::read_to_string(folder.path().join("table-record.txt")).unwrap();
+        assert!(record.starts_with("table.csv\nExported "), "{record}");
+        assert!(record.contains("\nColumns\n  identifier\n"), "{record}");
+
+        // Without one, once it is turned off.
+        app.app_settings.no_export_records = true;
+        let bare = folder.path().join("bare.csv");
+        app.export_table(&ctx, bare.clone());
+        wait(&mut app);
+        assert_eq!(app.status, format!("Saved {}.", bare.display()));
+        assert!(!folder.path().join("bare-record.txt").exists());
         let csv = std::fs::read_to_string(&path).unwrap();
         assert!(
             csv.starts_with("identifier,timestamp,Hours,site,particle-monitor_PM2.5\n"),
