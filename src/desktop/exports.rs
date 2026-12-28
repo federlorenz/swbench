@@ -1,8 +1,115 @@
 //! Exporting tables to CSV or Parquet and metadata to CSV, and importing
 //! metadata back.
 use super::*;
+use crate::export_record::{ExportRecord, SharedFilters, Shown};
+
+/// A record to write once its export is, with what keeps its data there.
+pub(super) struct RecordJob {
+    record: ExportRecord,
+    _workspace: Option<Arc<project::ProjectWorkspace>>,
+}
+
+/// What became of an export's record: none asked for, or its file's path.
+pub(super) type Recorded = Option<Result<PathBuf>>;
+
+impl RecordJob {
+    /// Write the record beside `export`. A record that cannot be written
+    /// does not undo the export.
+    pub(super) fn write(job: Option<Self>, export: &Path) -> Recorded {
+        job.map(|job| job.record.write(export))
+    }
+}
+
+/// `Saved figure.png`, and its record's name or why there is none.
+pub(super) fn saved_message(export: &Path, recorded: &Recorded) -> String {
+    let saved = format!("Saved {}", export.display());
+    match recorded {
+        None => saved,
+        Some(Ok(record)) => format!(
+            "{saved}, with its record {}",
+            record.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        Some(Err(error)) => format!("{saved}, but not its record. {error:#}"),
+    }
+}
+
+/// The choice to save a record with each export: `off` is the app's setting.
+/// Returns whether it changed.
+pub(super) fn record_choice(ui: &mut egui::Ui, off: &mut bool) -> bool {
+    let mut save = !*off;
+    let changed = ui
+        .checkbox(&mut save, "Save a record")
+        .on_hover_text(
+            "A text file beside the export, saying what it was made from and how: the source \
+             files, shared filters, steps with the rows each left, and what is plotted. It holds \
+             no readings, but file names and filters can name people or places: read it before \
+             sharing it.",
+        )
+        .changed();
+    *off = !save;
+    changed
+}
 
 impl Desktop {
+    /// What an export's record is made from, unless records are off.
+    pub(super) fn record_job(&self, shown: Shown) -> Option<RecordJob> {
+        if self.app_settings.no_export_records {
+            return None;
+        }
+        let dataset = &self.open;
+        let saved = dataset.saved_form.is_some();
+        let name = match self.project_name_of(dataset) {
+            Some(name) => name,
+            None if !saved && !dataset.made_from.is_empty() => dataset.made_from.clone(),
+            None => dataset.title(),
+        };
+        let file = dataset.file();
+        let file = file.as_ref().and_then(|file| file.file_name());
+        let view = dataset.view_name.trim();
+        // Figures say what each of their plots' views does.
+        let shown_view = self.selectable_display_view();
+        let history = dataset.document.as_ref();
+        let history = history.and_then(|document| document.table_history(shown_view?));
+        let info = match shown {
+            Shown::Table(_) | Shown::Plot(..) => history.map(|history| history.info().to_owned()),
+            _ => None,
+        };
+        Some(RecordJob {
+            record: ExportRecord {
+                dataset: name,
+                file: file.map(|file| file.to_string_lossy().into_owned()),
+                unsaved: dataset.has_unsaved_changes(),
+                view: (!view.is_empty()).then(|| view.to_owned()),
+                info: info.unwrap_or_default(),
+                document: dataset.document.clone()?,
+                revision: Arc::clone(dataset.revision.as_ref()?),
+                shared: self.shared_for_record(),
+                shown,
+            },
+            _workspace: dataset.project_workspace.clone(),
+        })
+    }
+
+    /// The shared filters in force, and what became of them for the shown
+    /// dataset.
+    fn shared_for_record(&self) -> Option<SharedFilters> {
+        let name = self.project_name_of(&self.open)?;
+        let project = self.projects.project.as_ref()?;
+        if !project.links_on() || project.shared_filters().is_empty() {
+            return None;
+        }
+        Some(SharedFilters {
+            filters: project.shared_filters().to_vec(),
+            notes: self.projects.shared.notes(&name, project.keeps_unmatched()),
+        })
+    }
+
+    pub(super) fn save_settings(&mut self) {
+        if let Err(error) = self.app_settings.save() {
+            self.show_error(error);
+        }
+    }
+
     pub(super) fn table_export(
         &mut self,
         ui: &mut egui::Ui,
@@ -33,6 +140,9 @@ impl Desktop {
             label,
             PathDialog::SaveTable,
         );
+        if record_choice(ui, &mut self.app_settings.no_export_records) {
+            self.save_settings();
+        }
         if ui.button(label).clicked() {
             let path = PathBuf::from(self.table_path.trim());
             self.export_table(ctx, path);
@@ -68,6 +178,7 @@ impl Desktop {
             .active_table_state()
             .map(|state| state.settings.clone())
             .unwrap_or_default();
+        let record = self.record_job(Shown::Table(settings.clone()));
         self.run_query(ctx, "Exporting table…", move || {
             let _workspace = workspace;
             if parquet {
@@ -88,7 +199,8 @@ impl Desktop {
             } else {
                 records::export_csv(&doc, &revision, &path)?;
             }
-            Ok(Finished::Exported(path))
+            let recorded = RecordJob::write(record, &path);
+            Ok(Finished::Exported(path, recorded))
         });
     }
 

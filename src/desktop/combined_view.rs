@@ -2,6 +2,7 @@
 //! figure on screen, and its sidebar sections and history.
 use super::shared_plots::{PlotData, SharedPlots};
 use super::{
+    exports::{record_choice, saved_message, RecordJob, Recorded},
     plot_controls::{
         style_editor::{style_controls, StyleContext},
         visual_controls, StyleItem,
@@ -20,6 +21,7 @@ use crate::{
         overlay_plan, FigureEdit, FigureHistory, FigureMode, FigurePart, FigureSettings,
         FigureSteps, PartAxes, PartLabels, PartX, MAX_COLUMNS,
     },
+    export_record::Shown,
     line_plot::column_unit,
     model::{Revision, ViewPane},
     plot_view::{ErrorBand, HistogramLayout, LegendPosition, PlotComponents, PlotType},
@@ -254,7 +256,7 @@ pub(super) struct Figures {
     pending: Option<Pending>,
     /// Why the figure could not be drawn, for the settings it was tried with.
     failed: Option<Failed>,
-    export: Option<(PathBuf, mpsc::Receiver<Result<()>>)>,
+    export: Option<(PathBuf, mpsc::Receiver<Result<Recorded>>)>,
     export_message: String,
     /// The room the shown figure's grid was laid out in, for the sketch.
     space: Option<LayoutSpace>,
@@ -964,6 +966,8 @@ impl Desktop {
             .as_ref()
             .map(|revision| revision.id.clone());
         let idle = self.job.is_none();
+        let settings_before = self.app_settings.clone();
+        let no_records = &mut self.app_settings.no_export_records;
         let figures = &mut self.open.figures;
         let (presets, preset_form) = (&mut self.style_presets, &mut self.preset_form);
         let mut preset_message = None;
@@ -1573,6 +1577,7 @@ impl Desktop {
                             }
                         }
                     });
+                    record_choice(ui, no_records);
                     if !figures.export_message.is_empty() {
                         ui.label(&figures.export_message);
                     }
@@ -1597,6 +1602,9 @@ impl Desktop {
                 }
             },
         );
+        if self.app_settings != settings_before {
+            self.save_settings();
+        }
         if let Some(format) = export_format {
             self.export_figure(ui.ctx(), view, format);
         }
@@ -1662,6 +1670,7 @@ impl Desktop {
             path.set_extension(extension);
         }
         let cells: Vec<PartCell> = drawn.cells.clone();
+        let record = self.record_job(Shown::Figure(Box::new(settings.clone())));
         let (send, result) = mpsc::channel();
         let target = path.clone();
         let ctx = ctx.clone();
@@ -1679,7 +1688,7 @@ impl Desktop {
                 format,
                 &target,
             );
-            let _ = send.send(written);
+            let _ = send.send(written.map(|()| RecordJob::write(record, &target)));
             ctx.request_repaint();
         });
         self.open.figures.export_message = format!("Exporting {}…", path.display());
@@ -1919,7 +1928,7 @@ fn poll_export(figures: &mut Figures) {
         }
     };
     figures.export_message = match outcome {
-        Ok(()) => format!("Saved {}", path.display()),
+        Ok(recorded) => saved_message(path, &recorded),
         Err(error) => format!("Could not export the figure. {error:#}"),
     };
     figures.export = None;

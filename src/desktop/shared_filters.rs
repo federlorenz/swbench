@@ -327,6 +327,43 @@ impl SharedFilters {
         self.standing.get(dataset)
     }
 
+    /// What became of the filters for `dataset`, for an export's record.
+    pub(super) fn notes(&self, dataset: &str, keep_unmatched: bool) -> Vec<String> {
+        let mut notes = Vec::new();
+        match self.standing(dataset) {
+            None => notes.push(format!("Not applied: they are not linked to {dataset}")),
+            Some(Standing::Working) => {
+                notes.push("Which rows they keep was still being worked out".into());
+            }
+            // Why not can name files by their place on this computer.
+            Some(Standing::Failed(_)) => notes.push(
+                "Not applied, so all rows are shown: which rows they keep could not be worked out"
+                    .into(),
+            ),
+            Some(Standing::Hindered(hindrance)) => {
+                // What is left for the user to choose is said in the app.
+                let why = hindrance.to_string();
+                let why = why.split(", and the user").next().unwrap_or_default();
+                notes.push(format!("Not applied, so all rows are shown: {why}"));
+            }
+            Some(Standing::Done(shared)) => match (shared.without_match, keep_unmatched) {
+                (_, true) => notes.push("Rows without a match are kept".into()),
+                (0, false) => {}
+                (rows, false) => notes.push(format!(
+                    "Of the rows left out, {rows} have no match in a dataset with filters"
+                )),
+            },
+        }
+        let apart = self.apart.get(dataset).filter(|apart| !apart.is_empty());
+        if let (Some(apart), Some(_)) = (apart, self.standing(dataset)) {
+            notes.push(format!(
+                "Not linked to {dataset}, so not applied: those on {}",
+                apart.join(", ")
+            ));
+        }
+        notes
+    }
+
     /// The rows a dataset keeps, if shared filters leave some out.
     pub(super) fn shown(&self, dataset: &str) -> Option<usize> {
         match self.standing.get(dataset)? {
@@ -745,6 +782,23 @@ mod tests {
             panic!("{:?}", shared.standing("Staff"));
         };
         assert_eq!(*hindrance, Hindrance::MainLink(staff.clone()));
+        // An export's record says what became of them for its dataset.
+        assert_eq!(
+            shared.notes("Homes", false),
+            ["Not applied: they are not linked to Homes"]
+        );
+        let [note] = &shared.notes("Staff", false)[..] else {
+            panic!("{:?}", shared.notes("Staff", false));
+        };
+        assert_eq!(
+            note,
+            "Not applied, so all rows are shown: the links between Visits and Staff match \
+             different rows"
+        );
+        assert_eq!(
+            shared.notes("Monitors", true),
+            ["Rows without a match are kept"]
+        );
         project
             .push(ProjectStep::SetMainLink {
                 between: staff,

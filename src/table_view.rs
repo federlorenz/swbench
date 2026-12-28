@@ -20,10 +20,23 @@ impl OwnedFilter {
     /// The filter in words, with its values if they are few: `fuel is wood
     /// or LPG`.
     pub fn label(&self) -> String {
+        self.in_words(false)
+    }
+
+    /// The filter in words, with all its values.
+    pub fn in_full(&self) -> String {
+        self.in_words(true)
+    }
+
+    fn in_words(&self, all: bool) -> String {
         let shown = |value: &Value| crate::query::display_view_cell(&self.field, value.clone());
         let listed = |values: Vec<&Value>| {
             // The first two of many: one more takes no longer to say.
-            let told = if values.len() > 3 { 2 } else { 3 };
+            let told = match values.len() {
+                len if all => len,
+                0..=3 => 3,
+                _ => 2,
+            };
             let mut parts: Vec<_> = values.iter().take(told).map(|value| shown(value)).collect();
             if values.len() > told {
                 parts.push(format!("{} more", values.len() - told));
@@ -46,6 +59,16 @@ impl OwnedFilter {
             Condition::IsPresent => format!("{} is not missing", self.field),
             Condition::In(values) => listed(values.iter().collect()),
             Condition::SelectedCategories(values) => listed(values.iter().collect()),
+            Condition::Categories { hidden } if all => {
+                let hidden: Vec<_> = hidden
+                    .iter()
+                    .map(|value| match value {
+                        Value::Missing => "blank".to_owned(),
+                        value => shown(value),
+                    })
+                    .collect();
+                format!("{} is not {}", self.field, hidden.join(" or "))
+            }
             Condition::Categories { hidden } => {
                 format!("{} without {} of its values", self.field, hidden.len())
             }
@@ -80,7 +103,7 @@ impl OwnedFilter {
                     field: self.field.clone(),
                     condition: (**condition).clone(),
                 };
-                format!("not ({})", positive.label())
+                format!("not ({})", positive.in_words(all))
             }
         }
     }

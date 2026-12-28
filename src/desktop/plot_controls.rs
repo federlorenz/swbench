@@ -1,4 +1,4 @@
-use super::{app_settings::MapTileSettings, plot_render::MapWindow};
+use super::{app_settings::MapTileSettings, exports::record_choice, plot_render::MapWindow};
 use super::{
     linked_columns::{Here, Pick, Picks, Place},
     plot_display::PlotDisplay,
@@ -25,9 +25,12 @@ use crate::{
 use anyhow::Result;
 use eframe::egui;
 use panel_designer::{Outcome, PanelDesigner};
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    mpsc, Arc,
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
 };
 
 mod panel_designer;
@@ -96,7 +99,13 @@ pub(super) fn visual_controls(ui: &mut egui::Ui, visual: &mut PlotVisual) {
 }
 
 /// Export buttons for the plot as it is shown, with the last export's outcome.
-fn export_controls(ui: &mut egui::Ui, display: &mut PlotDisplay) {
+/// Returns the format and file chosen.
+fn export_controls(
+    ui: &mut egui::Ui,
+    display: &PlotDisplay,
+    no_records: &mut bool,
+) -> Option<(ExportFormat, PathBuf)> {
+    let mut chosen = None;
     ui.separator();
     ui.label("Export");
     ui.horizontal(|ui| {
@@ -118,14 +127,16 @@ fn export_controls(ui: &mut egui::Ui, display: &mut PlotDisplay) {
                 {
                     path.set_extension(extension);
                 }
-                display.start_export(ui.ctx(), format, path);
+                chosen = Some((format, path));
             }
         }
     });
     ui.weak("Exports use the applied settings: PNG at the export DPI, SVG at the canvas size.");
+    record_choice(ui, no_records);
     if !display.export_message.is_empty() {
         ui.label(&display.export_message);
     }
+    chosen
 }
 
 #[derive(Default)]
@@ -1889,8 +1900,10 @@ impl Desktop {
         let panel_space = display.panel_space(view);
         let map_window = display.map_window(view);
         let map_tiles = &mut self.map_tiles;
+        let settings_before = self.app_settings.clone();
+        let no_records = &mut self.app_settings.no_export_records;
         let tile_settings = &mut self.app_settings.map_tiles;
-        let tiles_before = tile_settings.clone();
+        let mut export = None;
         // A fetched background goes into the draft, to Apply like an image.
         if let Some(result) = map_tiles.finished(view) {
             match result {
@@ -2304,7 +2317,7 @@ impl Desktop {
                                 egui::Button::new("Apply visual settings"),
                             )
                             .clicked();
-                        export_controls(ui, display);
+                        export = export_controls(ui, display, no_records);
                         apply.then(|| PlotEdit::Visual {
                             settings: controls.draft.visual.clone(),
                         })
@@ -2385,10 +2398,11 @@ impl Desktop {
         if let (Some(source), Some(window)) = (start, map_window) {
             self.map_tiles.start(view, source, window, ui.ctx());
         }
-        if self.app_settings.map_tiles != tiles_before {
-            if let Err(error) = self.app_settings.save() {
-                self.show_error(error);
-            }
+        if self.app_settings != settings_before {
+            self.save_settings();
+        }
+        if let Some((format, path)) = export {
+            self.export_plot(ui.ctx(), view, format, path);
         }
         if let Some(message) = preset_message {
             self.preset_message(message);

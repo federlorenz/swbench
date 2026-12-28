@@ -1,5 +1,6 @@
 use super::{
     background::{Kept, Part, Prepared},
+    exports::{saved_message, RecordJob, Recorded},
     plot_render::{
         combined::prepare_view_plot, export, render_bitmap, series_colors, DrawnTicks,
         ExportFormat, Figure, LayoutSpace, MapWindow, PanelLayout, PreparedPlot, SeriesColors,
@@ -8,6 +9,7 @@ use super::{
     Desktop,
 };
 use crate::{
+    export_record::Shown,
     line_plot::validate_plot,
     plot_view::{
         PlotAxes, PlotCanvas, PlotComponents, PlotLegend, PlotReferences, PlotSettings, PlotVisual,
@@ -168,7 +170,7 @@ impl Pending {
 
 struct Export {
     path: PathBuf,
-    result: mpsc::Receiver<Result<()>>,
+    result: mpsc::Receiver<Result<Recorded>>,
 }
 
 impl Drop for Pending {
@@ -319,12 +321,13 @@ impl PlotDisplay {
             .max(8.0)
     }
 
-    /// Export the plot as shown, in the background.
+    /// Export the plot as shown, and then its record, in the background.
     pub(super) fn start_export(
         &mut self,
         ctx: &egui::Context,
         format: ExportFormat,
         path: PathBuf,
+        record: Option<RecordJob>,
     ) {
         let Some(data) = self.data.clone() else {
             return;
@@ -344,7 +347,7 @@ impl PlotDisplay {
                     )
                 },
             );
-            let _ = send.send(written);
+            let _ = send.send(written.map(|()| RecordJob::write(record, &target)));
             ctx.request_repaint();
         });
         self.export_message = format!("Exporting {}…", path.display());
@@ -445,7 +448,7 @@ impl PlotDisplay {
             }
         };
         self.export_message = match outcome {
-            Ok(()) => format!("Saved {}", job.path.display()),
+            Ok(recorded) => saved_message(&job.path, &recorded),
             Err(error) => format!("Could not export the plot. {error:#}"),
         };
         self.export = None;
@@ -555,6 +558,28 @@ impl PlotDisplay {
 }
 
 impl Desktop {
+    /// Export `view`'s plot as shown, with a record unless they are off.
+    pub(super) fn export_plot(
+        &mut self,
+        ctx: &egui::Context,
+        view: u64,
+        format: ExportFormat,
+        path: PathBuf,
+    ) {
+        // The table the shown plot was prepared from, and its settings.
+        let prepared = self.open.plot_display.prepared.as_ref();
+        let table = prepared.map(|prepared| prepared.table.clone());
+        let history = self.open.document.as_ref();
+        let history = history.and_then(|document| document.table_history(view));
+        let plot = history.map(|history| Box::new(history.plot_settings()));
+        let record = table
+            .zip(plot)
+            .and_then(|(table, plot)| self.record_job(Shown::Plot(table, plot)));
+        self.open
+            .plot_display
+            .start_export(ctx, format, path, record);
+    }
+
     /// Keep the shown plot in the background, if it is finished.
     pub(super) fn keep_plot_in_background(&mut self) {
         if let Some((view, prepared, kept, bytes)) = self.open.plot_display.take_for_background() {

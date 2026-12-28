@@ -22,7 +22,7 @@ The **Export table as CSV or Parquet…** icon at the top of the left sidebar as
 
 To analyse further in R or Python, export the aggregated view rather than every reading, or use Parquet when you need them all.
 
-> In a project with **Links on**, a view's table, plot and figures are exported with only the rows its shared filters keep, and nothing in the file says so. Turn to **Links off** first to export them all.
+> In a project with **Links on**, a view's table, plot and figures are exported with only the rows its shared filters keep. The export's record names them; the exported file itself does not. Turn to **Links off** first to export all rows.
 
 ## Exporting plots and figures
 
@@ -31,6 +31,35 @@ To analyse further in R or Python, export the aggregated view rather than every 
 - A map's background image and credit go into both: in an SVG, the image is embedded once as a picture beneath the drawing.
 - Saved views can also be drawn without opening the app: `swbench render dataset.swb "View name" figure.png` draws one, and `swbench render-all dataset.swb figures` draws every saved plot and figure into a folder. They come out exactly as **Export** draws them, with each group in the colours it had when the view was saved, so a script can redraw a paper's figures after the data changes.
 - The canvas and text sizes are in pixels at 96 DPI, so a higher DPI gives a larger PNG with the same proportions. For a journal, set the canvas to the figure's width and the DPI to what the journal asks, up to 300. A PNG can be at most 4096 pixels a side, so at 300 DPI the canvas can be up to about 1300 pixels (13.6 inches) wide.
+
+## The record beside each export
+
+With **Save a record** ticked, as it is at first, each exported plot, figure, table or coverage gets a text file beside it that says how it was made: `figure-record.txt` beside `figure.png`. Keep the two together, so you or a reviewer can still tell months later. This is the start of the one for the demo project's plot of PM2.5 by stove:
+
+```
+Steps
+  1. Bring in stove from Households
+    Matched where hhid equals hhid
+    48 of 2,304 rows have no match, so are blank
+  2. Aggregate by stove, hhid, round (2,304 → 48 rows)
+    mean of pm25
+  Times are in UTC
+  The table has 48 rows
+
+Plot
+  Type: Box
+  Categories: stove
+  Values: pm25_mean
+  ...
+  Blank, so not drawn: 1 row in stove
+```
+
+It also names the dataset and view, any filters shared from other datasets, the linked datasets, and every source file, each with a short fingerprint of its contents, so you can check later that a file hasn't changed.
+
+- **Before sharing it, read it.** It holds no readings, but file names, filters and info text can name households or people.
+- It explains an export but doesn't repeat it. To run the steps again, use **Export steps…** as well.
+- The tick box is by the export buttons, and for tables under **Tools → Export table…**. It counts for all exports and is remembered.
+- Exporting under the same name again replaces its record. Other files are never replaced: the record then takes a longer name.
 
 ## Exporting metadata
 
