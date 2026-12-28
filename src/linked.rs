@@ -893,6 +893,12 @@ pub struct LinkCounts {
 }
 
 impl LinkCounts {
+    /// Whether repeating rows makes more than `most`. A table that has more
+    /// to begin with can be linked as long as none is repeated.
+    fn repeats_past(&self, most: usize) -> bool {
+        self.repeated > 0 && self.made > most
+    }
+
     /// Whether the rule compares datetimes, which examples then show.
     pub fn has_datetimes(&self) -> bool {
         self.datetimes
@@ -1499,7 +1505,7 @@ impl Matcher {
         self.find_matches(inputs, found)?;
         self.counts.made += found.len() - before;
         ensure!(
-            self.counts.made <= self.most,
+            !self.counts.repeats_past(self.most),
             "Repeating the rows would make more than {} of them. Match by another column too, \
              such as the day, or choose something else to do if a row matches several",
             self.most
@@ -2022,5 +2028,18 @@ mod tests {
         );
         assert_eq!(from("/work/trial", "/other/b.swb"), None);
         assert_eq!(from("/", "/b.swb").unwrap(), "b.swb");
+    }
+
+    #[test]
+    fn only_repeated_rows_are_limited() {
+        let counts = |repeated, made| LinkCounts {
+            repeated,
+            made,
+            ..LinkCounts::default()
+        };
+        // A large table, each of whose rows matches one or none.
+        assert!(!counts(0, 50).repeats_past(20));
+        assert!(!counts(1, 20).repeats_past(20));
+        assert!(counts(1, 21).repeats_past(20));
     }
 }
