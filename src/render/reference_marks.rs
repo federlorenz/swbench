@@ -20,9 +20,9 @@ struct Plot {
 /// A line's points with the ends of the band around each.
 fn line(series: &PreparedSeries, name: &str) -> Value {
     let bands = match name {
-        "line_sd" => &series.bands.sd,
+        "line_sd" | "line_sd_geometric" => &series.bands.sd,
         "line_se" => &series.bands.se,
-        "line_ci" => &series.bands.ci,
+        "line_ci" | "line_ci_geometric" => &series.bands.ci,
         _ => &series.bands.iqr,
     };
     let points = series.paths().iter().flatten();
@@ -37,6 +37,10 @@ fn line(series: &PreparedSeries, name: &str) -> Value {
 fn drawn(marks: &Marks, series: &PreparedSeries, name: &str) -> Value {
     match marks {
         Marks::Lines => line(series, name),
+        Marks::Bars(bars) => bars
+            .iter()
+            .map(|bar| json!([bar.category, bar.top, bar.error]))
+            .collect(),
         Marks::Pairs { lines, summary, .. } => {
             // Without panels, each block starts at 0.
             let at = |points: &[(f64, f64)]| -> Vec<Option<f64>> {

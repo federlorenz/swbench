@@ -145,6 +145,7 @@ fn each_step_says_the_rows_it_left() {
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
                 time_basis: TimeBasis::SourceLocal,
                 confidence: 90,
             },

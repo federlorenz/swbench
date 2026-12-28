@@ -1012,6 +1012,7 @@ fn aggregate_views_chain_casts_time_bins_post_filters_and_portable_history() -> 
             events: None,
             threshold: None,
             empty_windows: false,
+            skip_nonpositive: false,
         },
     })?;
     let hourly = ViewIndex::new(&workspace, &revision, &history.settings()?)?;
@@ -1061,6 +1062,7 @@ fn aggregate_views_chain_casts_time_bins_post_filters_and_portable_history() -> 
             events: None,
             threshold: None,
             empty_windows: false,
+            skip_nonpositive: false,
         },
     })?;
     let daily = ViewIndex::new(&workspace, &revision, &history.settings()?)?;
@@ -1136,6 +1138,7 @@ fn grouping_keeps_missing_keys_and_supports_summary_value_edits() -> anyhow::Res
             events: None,
             threshold: None,
             empty_windows: false,
+            skip_nonpositive: false,
         },
     })?;
     history.push(TableEdit::ColumnValues {
@@ -1263,6 +1266,7 @@ fn calendar_groups_screen_each_monitor_window_before_pooling() -> anyhow::Result
         events: None,
         threshold: None,
         empty_windows: false,
+        skip_nonpositive: false,
     };
     history.push(TableEdit::Aggregate {
         specification: spec(TimeUnit::Minute, 100),
@@ -1365,6 +1369,7 @@ fn calendar_hours_sort_numerically_across_groups_and_keep_their_statistics() -> 
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         })?;
         Ok::<_, anyhow::Error>(history)
@@ -1479,6 +1484,7 @@ fn median_and_sample_std_handle_missing_values_and_small_groups() -> anyhow::Res
             events: None,
             threshold: None,
             empty_windows: false,
+            skip_nonpositive: false,
         },
     })?;
     let history: TableHistory = serde_json::from_str(&serde_json::to_string(&history)?)?;
@@ -1578,6 +1584,7 @@ fn raw_numeric_summary_matches_edited_fallback_on_filtered_columns() -> anyhow::
             events: None,
             threshold: None,
             empty_windows: false,
+            skip_nonpositive: false,
         },
     };
     let read = |mut history: TableHistory| -> anyhow::Result<_> {
@@ -1712,6 +1719,7 @@ fn source_local_time_drives_table_plot_and_saved_calendar_aggregation() -> anyho
         events: None,
         threshold: None,
         empty_windows: false,
+        skip_nonpositive: false,
     };
     history.push(TableEdit::Aggregate {
         specification: spec.clone(),
@@ -1872,6 +1880,7 @@ fn completeness_screens_each_measurement_at_its_own_cadence() -> anyhow::Result<
                     events: None,
                     threshold: None,
                     empty_windows: false,
+                    skip_nonpositive: false,
                 },
             })?;
             let index = ViewIndex::new(&workspace, revision, &history.settings()?)?;
@@ -1987,6 +1996,7 @@ fn local_completeness_counts_both_occurrences_of_a_repeated_hour() -> anyhow::Re
             events: None,
             threshold: None,
             empty_windows: false,
+            skip_nonpositive: false,
         },
     })?;
     let table = ViewIndex::new(&workspace, &revision, &history.settings()?)?;
@@ -2060,6 +2070,7 @@ fn source_local_bins_and_lines_follow_the_clock_going_back() -> anyhow::Result<(
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         })?;
         let table = ViewIndex::new(&workspace, &revision, &history.settings()?)?;
@@ -2171,6 +2182,7 @@ fn aggregations_give_standard_errors_and_confidence_intervals() -> anyhow::Resul
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         })?;
         let index = ViewIndex::new(&workspace, &revision, &history.settings()?)?;
@@ -2598,6 +2610,7 @@ fn elapsed_is_a_duration_from_each_sources_first_reading() -> anyhow::Result<()>
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         })?;
         Ok::<_, anyhow::Error>(summary)
@@ -2681,6 +2694,7 @@ fn elapsed_is_a_duration_from_each_sources_first_reading() -> anyhow::Result<()>
             events: None,
             threshold: None,
             empty_windows: false,
+            skip_nonpositive: false,
         },
     });
     assert!(format!("{:#}", refused.unwrap_err()).contains("readings' own time"));
@@ -2798,6 +2812,7 @@ fn completeness_compares_readings_with_each_monitors_cadence() -> anyhow::Result
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         })?;
         let settings = history.settings()?;

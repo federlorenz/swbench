@@ -30,6 +30,7 @@ fn aggregate(threshold: f64) -> TableEdit {
             events: None,
             threshold: Some(threshold),
             empty_windows: false,
+            skip_nonpositive: false,
         },
     }
 }

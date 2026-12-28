@@ -115,6 +115,7 @@ fn aggregated_statistics_match_the_reference() {
                         events: None,
                         threshold: Some(25.0),
                         empty_windows: false,
+                        skip_nonpositive: false,
                     },
                 })
                 .unwrap();

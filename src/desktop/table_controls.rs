@@ -3666,6 +3666,7 @@ mod tests {
                     events: None,
                     threshold: None,
                     empty_windows: false,
+                    skip_nonpositive: false,
                 },
             }),
         )?;
@@ -3930,6 +3931,7 @@ mod tests {
             events: None,
             threshold: None,
             empty_windows: false,
+            skip_nonpositive: false,
         };
         // The disabled interval controls and another form carry unsent values.
         let mut aggregate =

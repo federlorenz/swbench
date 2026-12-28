@@ -11,7 +11,7 @@ use crate::{
     model::{Document, Revision, Source},
     plot_view::{
         BarStatistic, ErrorBand, EventSource, HistogramScale, MapMarks, PairSummary, PlotAxes,
-        PlotSettings, PlotType, ReferenceAxis, ScatterFit, ScatterView,
+        PlotSettings, PlotType, ReferenceAxis, ScatterFit, ScatterView, ShownStatistic,
     },
     project,
     query::{table_field_kinds, ViewIndex},
@@ -832,10 +832,10 @@ impl<'a> Steps<'_, 'a> {
             .statistics
             .iter()
             .map(|statistic| match statistic {
-                Statistic::CiLow | Statistic::CiHigh => {
+                statistic if statistic.is_interval() => {
                     format!("{} ({}%)", statistic.name(), aggregation.confidence)
                 }
-                _ => statistic.name().to_owned(),
+                _ => statistic.name().into_owned(),
             })
             .collect();
         out.add(
@@ -848,6 +848,18 @@ impl<'a> Steps<'_, 'a> {
         );
         if let Some(threshold) = aggregation.threshold {
             out.add(indent, format!("Threshold: {threshold}"));
+        }
+        if aggregation.statistics.iter().any(|of| of.is_geometric()) {
+            out.add(
+                indent,
+                match aggregation.skip_nonpositive {
+                    true => {
+                        "Readings at or below zero are left out of the geometric mean, its \
+                         spread and its interval"
+                    }
+                    false => "The geometric mean is blank where a reading is at or below zero",
+                },
+            );
         }
         if aggregation.empty_windows {
             out.add(indent, "Windows without readings are included");
@@ -1313,7 +1325,7 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
         .collect();
     columns("Grouped by", &groups);
     columns("Panels by", &panels);
-    let statistic = |statistic: BarStatistic| statistic.label().to_lowercase();
+    let statistic = |shown: ShownStatistic| shown.label().to_lowercase();
     match plot_type {
         PlotType::Line => {
             if components.band != ErrorBand::None {
@@ -1342,7 +1354,7 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
             lines.push(format!(
                 "{} show the {}{}",
                 components.bar_style.label(),
-                statistic(components.statistic),
+                statistic(components.shown()),
                 match components.shows_error_bars() {
                     true => format!(
                         ", with error bars: {}{}",
@@ -1351,6 +1363,11 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
                             crate::plot_view::ErrorBars::Ci95 => " (Student's t)",
                             _ => "",
                         }
+                        .to_owned()
+                            + match components.statistic {
+                                BarStatistic::GeoMean => " of the logarithms, turned back",
+                                _ => "",
+                            }
                     ),
                     false => String::new(),
                 }
@@ -1382,7 +1399,7 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
         PlotType::Heatmap => {
             lines.push(format!(
                 "Cells show the {}",
-                statistic(components.cell_statistic)
+                statistic(components.cell_shown())
             ));
             if !components.cell_below.trim().is_empty() {
                 lines.push(format!(
@@ -1394,7 +1411,7 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
         PlotType::Paired => {
             lines.push(format!(
                 "Each pair shows its {}",
-                statistic(components.statistic)
+                statistic(components.shown())
             ));
             if components.pair_summary != PairSummary::None {
                 lines.push(format!(
@@ -1456,7 +1473,7 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
                         "" => String::new(),
                         metres => format!(" of {metres} m"),
                     },
-                    statistic(components.cell_statistic)
+                    statistic(components.cell_shown())
                 ),
                 marks => format!("Shown as {}", marks.label().to_lowercase()),
             });
@@ -1471,6 +1488,15 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
                 lines.push(format!("Background: {credit}"));
             }
         }
+    }
+    if components.shows_geometric_mean(plot_type) {
+        lines.push(
+            match components.skip_nonpositive {
+                true => "Readings at or below zero are left out of geometric means",
+                false => "Geometric means are not shown where a reading is at or below zero",
+            }
+            .into(),
+        );
     }
     if plot_type.categorical_x() && !components.hidden_categories.is_empty() {
         let hidden: Vec<_> = components.hidden_categories.iter().cloned().collect();

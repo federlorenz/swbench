@@ -1,5 +1,5 @@
 use super::*;
-use crate::table_view::{AggregateStage, Statistic, TimeBin, WINDOW_START};
+use crate::table_view::{AggregateStage, Aggregation, Statistic, TimeBin, WINDOW_START};
 
 pub(crate) mod completeness;
 mod events;
@@ -305,6 +305,92 @@ struct ExtraMeasures {
     timed: Option<Timed>,
     /// The readings' times, for completeness.
     times: Option<Times>,
+    logs: Option<Logs>,
+}
+
+impl ExtraMeasures {
+    /// What `spec`'s statistics need beyond a count, a sum and extremes.
+    fn new(
+        spec: &Aggregation,
+        cadences: &Arc<[Option<i64>]>,
+        counts_times: bool,
+    ) -> Option<Box<Self>> {
+        let any =
+            |of: fn(Statistic) -> bool| spec.statistics.iter().any(|&statistic| of(statistic));
+        let samples = any(|statistic| {
+            matches!(
+                statistic,
+                Statistic::Median | Statistic::Q1 | Statistic::Q3 | Statistic::Percentile(_)
+            )
+        });
+        let variance = any(|statistic| {
+            matches!(
+                statistic,
+                Statistic::Std | Statistic::Se | Statistic::CiLow | Statistic::CiHigh
+            )
+        });
+        let timed = any(Statistic::is_timed);
+        let logs = any(|statistic| statistic.is_geometric() || statistic == Statistic::Nonpositive);
+        (samples || variance || timed || counts_times || logs).then(|| {
+            Box::new(Self {
+                samples: samples.then(Vec::new),
+                variance: variance.then(Variance::default),
+                timed: timed.then(|| Timed::new(spec.threshold, Arc::clone(cadences))),
+                times: counts_times.then(Times::default),
+                logs: logs.then(|| Logs {
+                    skip: spec.skip_nonpositive,
+                    ..Logs::default()
+                }),
+            })
+        })
+    }
+}
+
+/// The readings' logarithms, for the geometric mean.
+#[derive(Default)]
+struct Logs {
+    /// Leave out readings at or below zero, rather than give no result.
+    skip: bool,
+    nonpositive: i64,
+    count: i64,
+    variance: Variance,
+}
+
+impl Logs {
+    fn add(&mut self, number: f64) {
+        if number > 0.0 {
+            self.count += 1;
+            self.variance.add(number.ln(), self.count);
+        } else {
+            self.nonpositive += 1;
+        }
+    }
+
+    fn result(&self, statistic: Statistic, confidence: u8) -> Option<f64> {
+        if self.count == 0 || (self.nonpositive > 0 && !self.skip) {
+            return None;
+        }
+        let mean = self.variance.origin + self.variance.mean;
+        if statistic == Statistic::GeoMean {
+            return Some(mean.exp());
+        }
+        if self.count < 2 {
+            return None;
+        }
+        let std = self.variance.std(self.count);
+        Some(match statistic {
+            Statistic::GeoStd => std.exp(),
+            Statistic::GeoCiLow => (mean - half_interval(std, self.count, confidence)).exp(),
+            _ => (mean + half_interval(std, self.count, confidence)).exp(),
+        })
+    }
+}
+
+/// How far a confidence interval for a mean of `count` values reaches either
+/// side of it.
+fn half_interval(std: f64, count: i64, confidence: u8) -> f64 {
+    let tail = (1.0 - f64::from(confidence) / 100.0) / 2.0;
+    student_t::quantile(1.0 - tail, (count - 1) as f64) * std / (count as f64).sqrt()
 }
 
 /// The distinct times of readings, kept as runs with an even step, as a
@@ -445,6 +531,11 @@ impl Variance {
         self.mean += delta / count as f64;
         self.squared_deviations += delta * (centered - self.mean);
     }
+
+    /// The sample standard deviation (n − 1) of `count` values.
+    fn std(&self, count: i64) -> f64 {
+        (self.squared_deviations / (count - 1) as f64).sqrt()
+    }
 }
 
 fn median(samples: &mut [f64]) -> f64 {
@@ -495,6 +586,9 @@ impl Measures {
             }
             if let Some(variance) = &mut extra.variance {
                 variance.add(number, self.count);
+            }
+            if let Some(logs) = &mut extra.logs {
+                logs.add(number);
             }
         }
     }
@@ -562,10 +656,7 @@ impl Measures {
 
     #[cfg(test)]
     fn result(&mut self, statistic: Statistic) -> Value {
-        self.result_at(
-            statistic,
-            crate::table_view::Aggregation::DEFAULT_CONFIDENCE,
-        )
+        self.result_at(statistic, Aggregation::DEFAULT_CONFIDENCE)
     }
 
     fn samples(&mut self) -> &mut [f64] {
@@ -575,7 +666,7 @@ impl Measures {
     /// The sample standard deviation (n − 1).
     fn std(&self) -> f64 {
         let variance = self.extra.as_ref().unwrap().variance.as_ref().unwrap();
-        (variance.squared_deviations / (self.count - 1) as f64).sqrt()
+        variance.std(self.count)
     }
 
     /// A statistic, with confidence intervals at `confidence` percent.
@@ -588,6 +679,17 @@ impl Measures {
             }
             Statistic::Count => return Value::Record(self.count),
             Statistic::Sum => self.sum,
+            Statistic::Nonpositive => {
+                let logs = self.extra.as_ref().and_then(|extra| extra.logs.as_ref());
+                return Value::Record(logs.map_or(0, |logs| logs.nonpositive));
+            }
+            Statistic::GeoMean | Statistic::GeoStd | Statistic::GeoCiLow | Statistic::GeoCiHigh => {
+                let logs = self.extra.as_ref().and_then(|extra| extra.logs.as_ref());
+                match logs.and_then(|logs| logs.result(statistic, confidence)) {
+                    Some(value) => value,
+                    None => return Value::Missing,
+                }
+            }
             _ if self.count == 0 => return Value::Missing,
             Statistic::Mean => self.sum / self.count as f64,
             Statistic::Min => self.min,
@@ -595,6 +697,7 @@ impl Measures {
             Statistic::Median => median(self.samples()),
             Statistic::Q1 => quantile(self.samples(), 0.25),
             Statistic::Q3 => quantile(self.samples(), 0.75),
+            Statistic::Percentile(at) => quantile(self.samples(), at.share()),
             Statistic::Std | Statistic::Se | Statistic::CiLow | Statistic::CiHigh
                 if self.count < 2 =>
             {
@@ -604,9 +707,7 @@ impl Measures {
             Statistic::Se => self.std() / (self.count as f64).sqrt(),
             Statistic::CiLow | Statistic::CiHigh => {
                 let mean = self.sum / self.count as f64;
-                let tail = (1.0 - f64::from(confidence) / 100.0) / 2.0;
-                let half = student_t::quantile(1.0 - tail, (self.count - 1) as f64) * self.std()
-                    / (self.count as f64).sqrt();
+                let half = half_interval(self.std(), self.count, confidence);
                 if statistic == Statistic::CiLow {
                     mean - half
                 } else {
@@ -990,16 +1091,6 @@ fn compute(
     } else {
         None
     };
-    let track_median = spec
-        .statistics
-        .iter()
-        .any(|statistic| matches!(statistic, Statistic::Median | Statistic::Q1 | Statistic::Q3));
-    let track_std = spec.statistics.iter().any(|statistic| {
-        matches!(
-            statistic,
-            Statistic::Std | Statistic::Se | Statistic::CiLow | Statistic::CiHigh
-        )
-    });
     // How often each source reads each value, for time-weighted statistics.
     let cadences: Vec<Arc<[Option<i64>]>> = spec
         .values
@@ -1010,14 +1101,7 @@ fn compute(
         })
         .collect();
     let new_measure = |cadences: &Arc<[Option<i64>]>| Measures {
-        extra: (track_median || track_std || timed || counts_times).then(|| {
-            Box::new(ExtraMeasures {
-                samples: track_median.then(Vec::new),
-                variance: track_std.then(Variance::default),
-                timed: timed.then(|| Timed::new(spec.threshold, Arc::clone(cadences))),
-                times: counts_times.then(Times::default),
-            })
-        }),
+        extra: ExtraMeasures::new(spec, cadences, counts_times),
         ..Measures::default()
     };
     let fresh = || cadences.iter().map(&new_measure).collect::<Vec<_>>();
@@ -1362,6 +1446,7 @@ mod cache_tests {
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         })?;
         let settings = history.settings()?;
@@ -1473,6 +1558,7 @@ mod time_weight_tests {
                 samples: None,
                 variance: None,
                 timed: Some(Timed::new(Some(15.0), Arc::default())),
+                logs: None,
                 times: None,
             })),
             ..Measures::default()
@@ -1509,6 +1595,7 @@ mod interval_tests {
                 samples: None,
                 variance: Some(Variance::default()),
                 timed: None,
+                logs: None,
                 times: None,
             })),
             ..Measures::default()
@@ -1562,6 +1649,7 @@ mod interval_tests {
                     samples: Some(Vec::new()),
                     variance: None,
                     timed: None,
+                    logs: None,
                     times: None,
                 })),
                 ..Measures::default()

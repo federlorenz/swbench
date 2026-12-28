@@ -260,7 +260,10 @@ demo's views or how plots are drawn, draw them again with
    adds next to it, or the **Interquartile range** (first to third quartile)
    around each line of an aggregated `_median` column, from its `_q1` and
    `_q3` columns, at the band opacity set under **Style → All series** (20%
-   by default). The spread and
+   by default). Around a `_geomean` column, the standard deviation band runs
+   from the geometric mean divided by its `_geosd` to the mean multiplied by
+   it, and the confidence interval comes from `_geoci95_low` and
+   `_geoci95_high`. The spread and
    interval describe the mean, so a median line never takes them. Bands widen the Y range, stop where the line breaks, and are cut
    at typed axis limits. A line without the band's columns has none, and
    **Components** says which statistic to add to the aggregation. Choosing a
@@ -314,9 +317,15 @@ demo's views or how plots are drawn, draw them again with
      up and down the axis, applied with **Apply categories** and saved with
      the view by name. Bars sorted by value keep that order.
    - **Bar** shows a statistic for each category: mean (the default), median,
-     sum, count, minimum or maximum. Groups sit side by side, or stacked.
+     sum, count, minimum, maximum, geometric mean or any percentile. Groups sit
+     side by side, or stacked.
      Bars of means can show error bars: standard deviation, standard error,
-     or a 95% confidence interval from Student's t, as Aggregate's `ci`.
+     or a 95% confidence interval from Student's t, as Aggregate's `ci`. On
+     geometric means they are those of the logarithms turned back, so they
+     reach further above than below. No geometric mean is shown where a
+     reading is at or below zero, and **Components** says how many are missing
+     for it, unless **Leave out readings at or below zero** is ticked; this
+     holds for every plot that shows one.
      Groups share a category only with the groups that have a value there, so a household
      that belongs to one group has its bar on the centre.
      - **Style** → **Points** draws a point for each category's statistic,
@@ -357,9 +366,10 @@ demo's views or how plots are drawn, draw them again with
      text, number or datetime column, and **Y axis** a numeric one. Each
      line runs through a statistic of the pair's readings at each condition
      (**Statistic of each pair** under **Components**: mean by default, or
-     median, sum, count, minimum or maximum), breaking where a pair lacks a
+     any other a bar can show), breaking where a pair lacks a
      condition. **Summary line** draws a bold line through the mean
-     (default) or median of the pairs at each condition, or none. Each
+     (default), median or geometric mean of the pairs at each condition, or
+     none. Each
      group, such as a trial arm, and each Y column gets its own block of
      conditions, side by side and named over its middle in its colour
      (cut short with "…" when the name is wider than its block); panels
@@ -390,12 +400,13 @@ demo's views or how plots are drawn, draw them again with
      set the span drawn around each start; the time before is shaded and
      the start marked with a dashed line. **Each event's trace** draws every
      event faint and thin (30% opacity by default), and **Summary line** a
-     bold line through their mean (default) or median at evenly spaced
-     moments, as often as the readings come (each event's readings near a
+     bold line through their mean (default), median or geometric mean at
+     evenly spaced moments, as often as the readings come (each event's readings near a
      moment are averaged first, so each counts once there). **Band** goes
      around the summary across the events at each moment: ± the standard
      deviation, ± the standard error or the 95% confidence interval
-     (Student's t, the default) around a mean, or the interquartile range
+     (Student's t, the default) around a mean, those of the logarithms turned
+     back around a geometric mean, or the interquartile range
      around a median; it needs two events. A box in the plot gives each
      group's number of events, its name cut short with "…" where it would
      take more than two fifths of the plot's width; when no group has any,
@@ -407,8 +418,8 @@ demo's views or how plots are drawn, draw them again with
      line and scatter plots only.
    - **Heatmap** colours a grid of cells: **Columns (X axis)** and **Rows
      (Y axis)** each take a text, number or datetime column, and each cell
-     shows a statistic (**Cell statistic**: mean by default, or median, sum,
-     count, minimum or maximum) of the readings of the **Colour by** column
+     shows a statistic (**Cell statistic**: mean by default, or any other a
+     bar can show) of the readings of the **Colour by** column
      that have its column and row values. Aggregating by calendar parts
      first gives the familiar patterns: hour of day against weekday, or a
      one-day time bin's **Window start** against hour of day. Weekdays and
@@ -1153,8 +1164,22 @@ demo's views or how plots are drawn, draw them again with
    independent unit first, usually the household (in a trial, the unit
    that was randomised), then aggregate those means with `se` or `ci`.
    Means per monitor and day are still repeated measures of the same
-   monitor. Statistics of a
-   duration, such as `elapsed`, are durations, apart from `count`.
+   monitor. **Percentiles** takes any others, typed with commas between, such
+   as `5, 97.5`: above 0 and below 100, with at most one decimal, interpolated
+   as the quartiles are, in columns such as `pm25_p97.5`.
+   For skewed readings such as concentrations, `geomean` is the geometric
+   mean, exp(mean of ln x); `geosd` the geometric standard deviation, exp(the
+   sample standard deviation of ln x), a ratio without a unit; and `geoci` a
+   confidence interval for the geometric mean, that of the mean of ln x turned
+   back, as `pm25_geoci95_low` and `pm25_geoci95_high`. Zero and negative
+   readings have no logarithm. Where a row has any, all of these are blank,
+   and `nonpositive`, which is ticked with them, counts them. **Leave out
+   readings at or below zero** (`skip_nonpositive`) works them out from the
+   others instead, which raises the mean, and `nonpositive` then says how many
+   were left out. For readings below a detection limit, calculate a column
+   that replaces them first. Statistics of a
+   duration, such as `elapsed`, are durations, apart from `count`,
+   `nonpositive` and `geosd`.
    `twmean`, `time_above` and `pct_above` weight each reading by the time it
    stands for: within a row, each monitor's readings are put in time order
    (by their instants), and each stands for the time until that monitor's

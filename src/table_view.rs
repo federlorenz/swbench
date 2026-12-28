@@ -573,10 +573,119 @@ pub enum Statistic {
     TimeAbove,
     /// The share of that time above the threshold, in percent.
     PctAbove,
+    /// The geometric mean: the exponential of the mean of the readings'
+    /// logarithms. Blank where a reading is at or below zero, unless the
+    /// aggregation's `skip_nonpositive` leaves those out.
+    #[serde(rename = "geomean")]
+    GeoMean,
+    /// The geometric standard deviation, a ratio: about two thirds of
+    /// log-normal readings are within the geometric mean divided and
+    /// multiplied by it.
+    #[serde(rename = "geosd")]
+    GeoStd,
+    /// The lower and upper ends of a confidence interval for the geometric
+    /// mean, at the aggregation's `confidence` level: that of the mean of
+    /// the logarithms, from Student's t distribution, turned back.
+    #[serde(rename = "geoci_low")]
+    GeoCiLow,
+    #[serde(rename = "geoci_high")]
+    GeoCiHigh,
+    /// How many readings are at or below zero, which have no logarithm.
+    Nonpositive,
+    /// A percentile, such as the 95th, interpolated as the quartiles are.
+    Percentile(Percentile),
+}
+
+/// Which percentile: above 0 and below 100, to a tenth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Percentile(u16);
+
+impl Percentile {
+    pub fn new(level: f64) -> Result<Self> {
+        let tenths = (level * 10.0).round();
+        ensure!(
+            (1.0..=999.0).contains(&tenths) && (level * 10.0 - tenths).abs() < 1e-6,
+            "A percentile is a number above 0 and below 100, with at most one decimal, such as \
+             95 or 97.5"
+        );
+        Ok(Self(tenths as u16))
+    }
+
+    pub fn level(self) -> f64 {
+        f64::from(self.0) / 10.0
+    }
+
+    /// The share of readings below it, from 0 to 1.
+    pub(crate) fn share(self) -> f64 {
+        f64::from(self.0) / 1000.0
+    }
+
+    /// `95th percentile`, `97.5th percentile`.
+    pub fn label(self) -> String {
+        let ending = match (self.0 % 10, self.0 / 10 % 10, self.0 / 10 % 100) {
+            (0, _, 11..=13) => "th",
+            (0, 1, _) => "st",
+            (0, 2, _) => "nd",
+            (0, 3, _) => "rd",
+            _ => "th",
+        };
+        format!("{}{ending} percentile", self.level())
+    }
+
+    /// Those typed with commas or spaces between, such as `5, 95`.
+    pub fn list(text: &str) -> Result<Vec<Self>> {
+        text.split([',', ';', ' '])
+            .filter(|part| !part.is_empty())
+            .map(|part| {
+                let level = part.parse().ok();
+                Self::new(level.unwrap_or(f64::NAN))
+            })
+            .collect()
+    }
+}
+
+impl Default for Percentile {
+    fn default() -> Self {
+        Self(950)
+    }
+}
+
+impl Serialize for Percentile {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        match self.0 % 10 {
+            0 => serializer.serialize_u16(self.0 / 10),
+            _ => serializer.serialize_f64(self.level()),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Percentile {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        Self::new(f64::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+impl schemars::JsonSchema for Percentile {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Percentile".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "number",
+            "description": "A percentile above 0 and below 100, such as 95.",
+        })
+    }
 }
 
 impl Statistic {
-    pub const ALL: [Self; 16] = [
+    /// Every statistic but the percentiles, which have a level each.
+    pub const ALL: [Self; 21] = [
         Self::Mean,
         Self::Sum,
         Self::Min,
@@ -593,10 +702,15 @@ impl Statistic {
         Self::TwMean,
         Self::TimeAbove,
         Self::PctAbove,
+        Self::GeoMean,
+        Self::GeoStd,
+        Self::GeoCiLow,
+        Self::GeoCiHigh,
+        Self::Nonpositive,
     ];
 
-    pub fn name(self) -> &'static str {
-        match self {
+    pub fn name(self) -> std::borrow::Cow<'static, str> {
+        let name = match self {
             Self::Mean => "mean",
             Self::Sum => "sum",
             Self::Min => "min",
@@ -613,7 +727,32 @@ impl Statistic {
             Self::TwMean => "twmean",
             Self::TimeAbove => "time_above",
             Self::PctAbove => "pct_above",
-        }
+            Self::GeoMean => "geomean",
+            Self::GeoStd => "geosd",
+            Self::GeoCiLow => "geoci_low",
+            Self::GeoCiHigh => "geoci_high",
+            Self::Nonpositive => "nonpositive",
+            Self::Percentile(at) => return format!("p{}", at.level()).into(),
+        };
+        name.into()
+    }
+
+    /// Whether this is an end of a confidence interval, whose level the
+    /// aggregation holds.
+    pub fn is_interval(self) -> bool {
+        matches!(
+            self,
+            Self::CiLow | Self::CiHigh | Self::GeoCiLow | Self::GeoCiHigh
+        )
+    }
+
+    /// Whether this is worked out from the readings' logarithms, so only
+    /// from those above zero.
+    pub fn is_geometric(self) -> bool {
+        matches!(
+            self,
+            Self::GeoMean | Self::GeoStd | Self::GeoCiLow | Self::GeoCiHigh
+        )
     }
 
     /// Whether this statistic weights readings by the time they stand for,
@@ -626,8 +765,8 @@ impl Statistic {
     /// durations are durations, apart from counts and completeness.
     pub(crate) fn field_kind(self, input: FieldKind) -> FieldKind {
         match self {
-            Self::Count => FieldKind::Record,
-            Self::Completeness | Self::PctAbove => FieldKind::Number,
+            Self::Count | Self::Nonpositive => FieldKind::Record,
+            Self::Completeness | Self::PctAbove | Self::GeoStd => FieldKind::Number,
             Self::TimeAbove => FieldKind::Duration,
             _ if input == FieldKind::Duration => FieldKind::Duration,
             _ => FieldKind::Number,
@@ -919,7 +1058,13 @@ pub struct Aggregation {
     /// this setting existed.
     #[serde(default = "TimeBasis::legacy_utc")]
     pub time_basis: TimeBasis,
-    /// The confidence level of `ci_low` and `ci_high`, in percent.
+    /// Leave readings at or below zero out of the geometric mean, its
+    /// spread and its interval, which are otherwise blank where there are
+    /// any. Leaving them out raises the mean.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip_nonpositive: bool,
+    /// The confidence level of `ci_low` and `ci_high`, and of `geoci_low`
+    /// and `geoci_high`, in percent.
     #[serde(
         default = "Aggregation::default_confidence",
         skip_serializing_if = "Aggregation::is_default_confidence"
@@ -946,6 +1091,8 @@ impl Aggregation {
         match statistic {
             Statistic::CiLow => format!("{field}_ci{}_low", self.confidence),
             Statistic::CiHigh => format!("{field}_ci{}_high", self.confidence),
+            Statistic::GeoCiLow => format!("{field}_geoci{}_low", self.confidence),
+            Statistic::GeoCiHigh => format!("{field}_geoci{}_high", self.confidence),
             statistic => format!("{field}_{}", statistic.name()),
         }
     }
@@ -997,7 +1144,7 @@ impl Aggregation {
         if self
             .statistics
             .iter()
-            .any(|statistic| matches!(statistic, Statistic::CiLow | Statistic::CiHigh))
+            .any(|statistic| statistic.is_interval())
         {
             ensure!(
                 (50..=99).contains(&self.confidence),
@@ -1926,6 +2073,41 @@ fn apply(settings: &mut TableSettings, edit: &TableEdit) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percentiles_are_typed_saved_and_named_to_a_tenth() {
+        let label = |level: f64| Percentile::new(level).unwrap().label();
+        for (level, expected) in [
+            (1.0, "1st percentile"),
+            (2.5, "2.5th percentile"),
+            (11.0, "11th percentile"),
+            (22.0, "22nd percentile"),
+            (95.0, "95th percentile"),
+            (99.9, "99.9th percentile"),
+        ] {
+            assert_eq!(label(level), expected);
+        }
+        for refused in [0.0, 100.0, -5.0, 97.55, f64::NAN] {
+            assert!(Percentile::new(refused).is_err(), "{refused}");
+        }
+        let typed = Percentile::list("5, 97.5 50").unwrap();
+        let levels: Vec<f64> = typed.iter().map(|at| at.level()).collect();
+        assert_eq!(levels, [5.0, 97.5, 50.0]);
+        assert!(Percentile::list("5, most").is_err());
+        let statistic = Statistic::Percentile(typed[1]);
+        assert_eq!(statistic.name(), "p97.5");
+        let saved = serde_json::to_string(&statistic).unwrap();
+        assert_eq!(saved, r#"{"percentile":97.5}"#);
+        assert_eq!(
+            serde_json::from_str::<Statistic>(&saved).unwrap(),
+            statistic
+        );
+        let whole: Statistic = serde_json::from_str(r#"{"percentile":95}"#).unwrap();
+        assert_eq!(
+            serde_json::to_string(&whole).unwrap(),
+            r#"{"percentile":95}"#
+        );
+    }
     use crate::dataset::{Condition, Value};
 
     fn filter(field: &str, above: f64) -> TableEdit {

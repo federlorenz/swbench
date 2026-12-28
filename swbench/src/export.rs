@@ -1170,6 +1170,7 @@ impl Prepared {
                 time_basis: TimeBasis::SourceLocal,
                 confidence: Aggregation::DEFAULT_CONFIDENCE,
                 empty_windows: daily,
+                skip_nonpositive: false,
             },
         };
         // Plain axis titles, counts from zero.

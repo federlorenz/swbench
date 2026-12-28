@@ -347,6 +347,7 @@ fn aggregations_can_show_their_empty_windows() -> anyhow::Result<()> {
                 time_basis: TimeBasis::Utc,
                 confidence: Aggregation::DEFAULT_CONFIDENCE,
                 empty_windows,
+                skip_nonpositive: false,
             },
         })?;
         let settings = view.settings()?;

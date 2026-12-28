@@ -1,6 +1,6 @@
 //! Events in an events plot: where they start along each path, the readings
 //! around each start, and the line and band through them.
-use crate::render::plot_marks::quantile;
+use crate::render::{plot_marks::quantile, Nonpositive};
 use crate::{
     dataset::Value,
     plot_view::{ErrorBand, PairSummary},
@@ -127,12 +127,15 @@ pub fn traces(
 /// it counts once there. The line is None where no event has a reading; the
 /// band needs two events, and goes with its statistic: SD, SE or a 95%
 /// confidence interval (Student's t) around a mean, the interquartile range
-/// around a median.
+/// around a median. A geometric mean at a moment takes only events above
+/// zero there: with others it is None, unless they are left out.
 pub fn summary(
     events: &[Trace],
     (before, after): (f64, f64),
     line: PairSummary,
     band: ErrorBand,
+    skip_nonpositive: bool,
+    nonpositive: &mut Nonpositive,
 ) -> Summary {
     if line == PairSummary::None || events.is_empty() {
         return (Vec::new(), Vec::new());
@@ -179,6 +182,20 @@ pub fn summary(
             if values.is_empty() {
                 return ((minute, None), None);
             }
+            // A geometric mean and its spread are those of the logarithms,
+            // turned back.
+            let geometric = line == PairSummary::GeoMean;
+            if geometric {
+                let met = values.iter().filter(|value| **value <= 0.0).count();
+                nonpositive.readings += met;
+                if met == values.len() || (met > 0 && !skip_nonpositive) {
+                    nonpositive.blank += 1;
+                    return ((minute, None), None);
+                }
+                values.retain(|value| *value > 0.0);
+                values.iter_mut().for_each(|value| *value = value.ln());
+            }
+            let turned = |value: f64| if geometric { value.exp() } else { value };
             values.sort_by(f64::total_cmp);
             let count = values.len() as f64;
             let mean = values.iter().sum::<f64>() / count;
@@ -196,9 +213,11 @@ pub fn summary(
             };
             let spread = match (line, band) {
                 _ if values.len() < 2 => None,
-                (PairSummary::Mean, ErrorBand::Sd) => Some(sd()),
-                (PairSummary::Mean, ErrorBand::Se) => Some(sd() / count.sqrt()),
-                (PairSummary::Mean, ErrorBand::Ci) => {
+                (PairSummary::Mean | PairSummary::GeoMean, ErrorBand::Sd) => Some(sd()),
+                (PairSummary::Mean | PairSummary::GeoMean, ErrorBand::Se) => {
+                    Some(sd() / count.sqrt())
+                }
+                (PairSummary::Mean | PairSummary::GeoMean, ErrorBand::Ci) => {
                     Some(student_t::quantile(0.975, count - 1.0) * sd() / count.sqrt())
                 }
                 _ => None,
@@ -207,9 +226,9 @@ pub fn summary(
                 (PairSummary::Median, ErrorBand::Iqr) if values.len() >= 2 => {
                     Some((quantile(&values, 0.25), quantile(&values, 0.75)))
                 }
-                _ => spread.map(|spread| (mean - spread, mean + spread)),
+                _ => spread.map(|spread| (turned(mean - spread), turned(mean + spread))),
             };
-            ((minute, Some(centre)), band)
+            ((minute, Some(turned(centre))), band)
         })
         .unzip()
 }
@@ -286,7 +305,14 @@ mod tests {
         assert_eq!(events[0][0].last(), Some(&(3.0, 31.0)));
         // The second breaks at its missing reading, a minute before.
         assert_eq!(events[1].len(), 2);
-        let (line, band) = summary(&events, (2.0, 3.0), PairSummary::Mean, ErrorBand::Ci);
+        let (line, band) = summary(
+            &events,
+            (2.0, 3.0),
+            PairSummary::Mean,
+            ErrorBand::Ci,
+            false,
+            &mut Nonpositive::default(),
+        );
         let minutes: Vec<f64> = line.iter().map(|(minute, _)| *minute).collect();
         assert_eq!(minutes, [-2.0, -1.0, 0.0, 1.0, 2.0, 3.0]);
         assert_eq!(line[1].1, Some(0.0));
@@ -298,13 +324,25 @@ mod tests {
         let (low, high) = band[2].unwrap();
         assert!((high - 1.5 - 12.706_204_736 * 0.5).abs() < 1e-6, "{high}");
         assert!((1.5 - low - (high - 1.5)).abs() < 1e-9);
-        let (line, band) = summary(&events, (2.0, 3.0), PairSummary::Median, ErrorBand::Iqr);
+        let (line, band) = summary(
+            &events,
+            (2.0, 3.0),
+            PairSummary::Median,
+            ErrorBand::Iqr,
+            false,
+            &mut Nonpositive::default(),
+        );
         assert_eq!(line[2].1, Some(1.5));
         assert_eq!(band[2], Some((1.25, 1.75)));
-        assert!(
-            summary(&events, (2.0, 3.0), PairSummary::None, ErrorBand::Ci)
-                .0
-                .is_empty()
-        );
+        assert!(summary(
+            &events,
+            (2.0, 3.0),
+            PairSummary::None,
+            ErrorBand::Ci,
+            false,
+            &mut Nonpositive::default()
+        )
+        .0
+        .is_empty());
     }
 }

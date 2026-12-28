@@ -172,17 +172,6 @@ pub(super) fn compute(
     }
 
     // The statistics of the readings during each event.
-    let track_median = spec
-        .statistics
-        .iter()
-        .any(|statistic| matches!(statistic, Statistic::Median | Statistic::Q1 | Statistic::Q3));
-    let track_std = spec.statistics.iter().any(|statistic| {
-        matches!(
-            statistic,
-            Statistic::Std | Statistic::Se | Statistic::CiLow | Statistic::CiHigh
-        )
-    });
-    let timed = spec.statistics.iter().any(|statistic| statistic.is_timed());
     let cadences: Vec<Arc<[Option<i64>]>> = spec
         .values
         .iter()
@@ -192,14 +181,7 @@ pub(super) fn compute(
         cadences
             .iter()
             .map(|cadences| Measures {
-                extra: (track_median || track_std || timed).then(|| {
-                    Box::new(ExtraMeasures {
-                        samples: track_median.then(Vec::new),
-                        variance: track_std.then(Variance::default),
-                        timed: timed.then(|| Timed::new(spec.threshold, Arc::clone(cadences))),
-                        times: None,
-                    })
-                }),
+                extra: ExtraMeasures::new(spec, cadences, false),
                 ..Measures::default()
             })
             .collect()

@@ -2,16 +2,16 @@
 //! extent and the X axis, worked out from the prepared data before any
 //! layout. One function per plot type; `geometry` picks among them.
 use super::{
-    events, exceedance_curve, heatmap_names, union, Bar, Geometry, Marks, Panel, PreparedPlot,
-    PreparedSeries, Scatter, XAxis,
+    events, exceedance_curve, heatmap_names, union, Bar, Geometry, Marks, Nonpositive, Panel,
+    PreparedPlot, PreparedSeries, Scatter, XAxis,
 };
-use crate::render::plot_marks::{bar_value, bin_edges, error_bar, histogram, normalise, BoxStats};
+use crate::render::plot_marks::{bin_edges, error_reach, histogram, normalise, BoxStats};
 use crate::{
     dataset::Value,
     line_plot::{SeriesData, CATEGORY_SEPARATOR},
     plot_view::{
-        BarOrder, BarStatistic, BarStyle, EventSource, HistogramLayout, HistogramView, PairSummary,
-        PlotComponents, PlotType, ScatterFit, ScatterView,
+        BarOrder, BarStyle, EventSource, HistogramLayout, HistogramView, PlotComponents, PlotType,
+        ScatterFit, ScatterView,
     },
     query::display_view_cell,
     records,
@@ -62,6 +62,7 @@ impl Geometry {
             horizontal: false,
             cell_range: None,
             single_readings: false,
+            nonpositive: Nonpositive::default(),
         }
     }
 }
@@ -238,13 +239,15 @@ fn paired(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) ->
         category_names.extend(names.iter().cloned());
     }
     let x_extent = (-0.5, category_names.len() as f64 - 0.5);
+    let mut nonpositive = Nonpositive::default();
+    let mut any_shown = false;
     for (index, line) in series.iter().enumerate() {
         records::check_cancelled()?;
         let start = (block[index] * width) as f64;
         // Each pair's statistic at each condition it has.
         let mut pairs: BTreeMap<&Value, Vec<Option<f64>>> = BTreeMap::new();
         for ((condition, pair), readings) in cells(line) {
-            if let Some(value) = bar_value(readings, components.statistic) {
+            if let Some(value) = nonpositive.value(readings, components.shown()) {
                 if value.is_finite() {
                     pairs
                         .entry(pair)
@@ -274,13 +277,10 @@ fn paired(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) ->
                     .values()
                     .filter_map(|values| values[condition])
                     .collect();
-                let statistic = match components.pair_summary {
-                    PairSummary::None => return None,
-                    PairSummary::Mean => BarStatistic::Mean,
-                    PairSummary::Median => BarStatistic::Median,
-                };
+                let shown = components.pair_shown()?;
                 values.sort_by(f64::total_cmp);
-                bar_value(&values, statistic).map(|value| (start + condition as f64, value))
+                let value = nonpositive.value(&values, shown)?;
+                Some((start + condition as f64, value))
             })
             .collect();
         let y = union(
@@ -290,6 +290,7 @@ fn paired(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) ->
                 .chain(&summary)
                 .map(|(_, value)| (*value, *value)),
         );
+        any_shown |= !lines.is_empty();
         extents.push((x_extent, y));
         marks.push(Marks::Pairs {
             centre: start + (conditions.len() as f64 - 1.0) / 2.0,
@@ -297,12 +298,11 @@ fn paired(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) ->
             summary,
         });
     }
-    Ok(Geometry::plain(
-        XAxis::Categories(category_names),
-        marks,
-        extents,
-        false,
-    ))
+    nonpositive.check(any_shown)?;
+    Ok(Geometry {
+        nonpositive,
+        ..Geometry::plain(XAxis::Categories(category_names), marks, extents, false)
+    })
 }
 
 /// An events plot: each group's traces around its events, their summary
@@ -316,6 +316,7 @@ fn event_traces(plot: &PreparedPlot, components: &PlotComponents) -> Result<Geom
     let after = f64::from(settings.after_minutes);
     let level = settings.level()?;
     let marker = plot.general.marker.first();
+    let mut nonpositive = Nonpositive::default();
     for line in series {
         records::check_cancelled()?;
         let starts: Vec<Vec<f64>> = match settings.source {
@@ -353,8 +354,14 @@ fn event_traces(plot: &PreparedPlot, components: &PlotComponents) -> Result<Geom
                 events::traces(path, starts, before * 60_000.0, after * 60_000.0)
             })
             .collect();
-        let (summary, band) =
-            events::summary(&traces, (before, after), settings.summary, settings.band);
+        let (summary, band) = events::summary(
+            &traces,
+            (before, after),
+            settings.summary,
+            settings.band,
+            components.skip_nonpositive,
+            &mut nonpositive,
+        );
         // The window shows in full; Y spans what is drawn.
         let shown_traces = settings.traces.then_some(&traces).into_iter().flatten();
         let y = union(
@@ -393,7 +400,10 @@ fn event_traces(plot: &PreparedPlot, components: &PlotComponents) -> Result<Geom
         };
         anyhow::bail!("No events: {why}.");
     }
-    Ok(Geometry::plain(XAxis::Numeric, marks, extents, false))
+    Ok(Geometry {
+        nonpositive,
+        ..Geometry::plain(XAxis::Numeric, marks, extents, false)
+    })
 }
 
 /// A line plot over time, or over numbers such as calendar parts.
@@ -513,11 +523,12 @@ fn heatmap(plot: &PreparedPlot, components: &PlotComponents) -> Result<Geometry>
         .map(|(i, v)| (*v, row_values.len() - 1 - i))
         .collect();
     let mut range = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut nonpositive = Nonpositive::default();
     for line in series {
         records::check_cancelled()?;
         let mut drawn = Vec::new();
         for ((column, row), readings) in cells(line) {
-            if let Some(value) = bar_value(readings, components.cell_statistic) {
+            if let Some(value) = nonpositive.value(readings, components.cell_shown()) {
                 if value.is_finite() {
                     range = (range.0.min(value), range.1.max(value));
                     drawn.push((column_at[column], row_at[row], value));
@@ -530,6 +541,7 @@ fn heatmap(plot: &PreparedPlot, components: &PlotComponents) -> Result<Geometry>
         ));
         marks.push(Marks::Cells(drawn));
     }
+    nonpositive.check(range.0 <= range.1)?;
     anyhow::ensure!(range.0 <= range.1, "No data to plot");
     let single_readings = series
         .iter()
@@ -542,6 +554,7 @@ fn heatmap(plot: &PreparedPlot, components: &PlotComponents) -> Result<Geometry>
         rows,
         cell_range: Some(range),
         single_readings,
+        nonpositive,
         ..Geometry::plain(
             XAxis::Categories(heatmap_names(plot.general.x.first(), &columns)),
             marks,
@@ -699,6 +712,7 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
     let series = &plot.series;
     let categories = Categories::new(plot, components);
     let stacked = components.stacks_bars();
+    let mut nonpositive = Nonpositive::default();
     let mut marks = Vec::with_capacity(series.len());
     let mut extents = Vec::with_capacity(series.len());
     let mut bars: Vec<Vec<Bar>> = series
@@ -708,12 +722,11 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
                 .iter()
                 .filter_map(|(category, readings)| {
                     let category = categories.index(category)?;
-                    let value = bar_value(readings, components.statistic)?;
+                    let value = nonpositive.value(readings, components.shown())?;
                     let error = components
                         .shows_error_bars()
-                        .then(|| error_bar(readings, components.error_bars))
-                        .flatten()
-                        .map(|spread| (spread, spread));
+                        .then(|| error_reach(readings, components.shown(), components.error_bars))
+                        .flatten();
                     Some(Bar {
                         category,
                         bottom: 0.0,
@@ -824,7 +837,12 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
         marks.push(Marks::Bars(bars));
     }
     // Points float at their values, so their axis need not reach zero.
-    let geometry = Geometry::plain(XAxis::Categories(category_names), marks, extents, zero);
+    let any_shown = |marks: &Marks| matches!(marks, Marks::Bars(bars) if !bars.is_empty());
+    nonpositive.check(marks.iter().any(any_shown))?;
+    let geometry = Geometry {
+        nonpositive,
+        ..Geometry::plain(XAxis::Categories(category_names), marks, extents, zero)
+    };
     if stacked {
         return Ok(geometry);
     }

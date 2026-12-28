@@ -35,12 +35,13 @@ use crate::{
         arrange_panels, typed_title, BarStatistic, HistogramView, LegendPosition, LineStyle,
         PanelKey, PanelRef, PlotAxes, PlotCanvas, PlotComponents, PlotGeneral, PlotLegend,
         PlotReferences, PlotType, PlotVisual, Reference, ReferenceAxis, ReferenceLine, ScatterView,
+        ShownStatistic,
     },
     query::display_view_cell,
     records,
     scatter_fit::{Agreement, LinearFit},
 };
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use plotters::{
     coord::{
         cartesian::MeshLine,
@@ -1257,7 +1258,7 @@ pub fn y_axis_title(
             "Count".to_owned()
         }
         PlotType::Bar | PlotType::Paired => {
-            format!("{} {}", components.statistic.label(), plot.y_label())
+            format!("{} {}", components.shown().label(), plot.y_label())
         }
         PlotType::Scatter if components.scatter_view == ScatterView::Agreement => {
             plot.agreement_labels().1
@@ -1368,6 +1369,42 @@ struct Geometry {
     /// Whether every heatmap cell holds one reading, such as an aggregated
     /// mean, so its statistic is that reading.
     single_readings: bool,
+    /// What a geometric mean could not take in.
+    nonpositive: Nonpositive,
+}
+
+/// Readings at or below zero, which have no logarithm, met by a plot of
+/// geometric means.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Nonpositive {
+    pub readings: usize,
+    /// How many bars, cells or points are not shown because of them.
+    pub blank: usize,
+}
+
+impl Nonpositive {
+    /// The statistic of `readings`, noting those at or below zero if it is
+    /// a geometric mean.
+    fn value(&mut self, readings: &[f64], shown: ShownStatistic) -> Option<f64> {
+        let value = plot_marks::bar_value(readings, shown);
+        if shown.statistic == BarStatistic::GeoMean {
+            let met = readings.iter().filter(|reading| **reading <= 0.0).count();
+            self.readings += met;
+            self.blank += usize::from(met > 0 && value.is_none());
+        }
+        value
+    }
+
+    /// Why a plot shows nothing at all, if this is why.
+    fn check(self, any_shown: bool) -> Result<()> {
+        ensure!(
+            any_shown || self.blank == 0,
+            "A geometric mean takes only readings above zero, and there are others \
+             everywhere ({} at or below zero). Tick the box to leave them out, under Components",
+            self.readings
+        );
+        Ok(())
+    }
 }
 
 /// What a cached geometry was built for: the mark settings and the panels,
@@ -1746,6 +1783,16 @@ impl PreparedPlot {
     /// Whether every series runs over time.
     pub fn time_x(&self) -> bool {
         !self.series.is_empty() && self.series.iter().all(|line| line.time_x)
+    }
+
+    /// The readings at or below zero that geometric means met when the plot
+    /// was last drawn.
+    pub fn nonpositive(&self) -> Nonpositive {
+        let cached = self.geometry.lock().ok();
+        cached
+            .as_deref()
+            .and_then(Option::as_ref)
+            .map_or_else(Nonpositive::default, |(_, geometry)| geometry.nonpositive)
     }
 
     /// The geometry for these settings, built once and reused by redraws
@@ -6116,6 +6163,7 @@ mod tests {
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         })?;
         let table = history.settings()?;
@@ -6231,6 +6279,7 @@ mod tests {
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         })?;
         let table = history.settings()?;

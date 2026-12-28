@@ -400,6 +400,15 @@ impl PlotDisplay {
         }
     }
 
+    /// The readings at or below zero that `view`'s shown plot met in working
+    /// out geometric means; `None` while it is not shown.
+    pub(super) fn nonpositive(&self, view: u64) -> Option<crate::render::Nonpositive> {
+        match (&self.key, &self.data) {
+            (Some(key), Some(data)) if key.view == view => Some(data.nonpositive()),
+            _ => None,
+        }
+    }
+
     /// The legend's series of `view`'s shown plot, in their automatic order,
     /// with the colour each takes from `palette`; empty while it is not
     /// shown.

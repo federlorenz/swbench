@@ -251,7 +251,7 @@ fn capabilities() -> String {
         .map(|(name, _)| name)
         .collect();
     text.push_str(&format!(
-        "\nStatistics an aggregation can work out: {}.\n",
+        "\nStatistics an aggregation can work out: {}, or any percentile, such as the 95th.\n",
         statistics.join(", ")
     ));
     text.push_str("\nPlot types:\n");

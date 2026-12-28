@@ -3,8 +3,8 @@ use crate::{
     dataset::FieldKind,
     desktop::linked_columns::{Pick, Picks},
     table_view::{
-        Aggregation, CalendarComponent, CalendarGrouping, CompletenessScreen, EventRule, Statistic,
-        TimeBasis, TimeBin, TimeUnit, WINDOW_START,
+        Aggregation, CalendarComponent, CalendarGrouping, CompletenessScreen, EventRule,
+        Percentile, Statistic, TimeBasis, TimeBin, TimeUnit, WINDOW_START,
     },
 };
 use eframe::egui;
@@ -41,6 +41,9 @@ pub(super) struct AggregateControls {
     event_gap: u32,
     event_minimum: u32,
     threshold: String,
+    /// Percentiles as typed, such as `5, 95`.
+    percentiles: String,
+    skip_nonpositive: bool,
 }
 
 impl Default for AggregateControls {
@@ -66,6 +69,8 @@ impl Default for AggregateControls {
             event_gap: 30,
             event_minimum: 0,
             threshold: String::new(),
+            percentiles: String::new(),
+            skip_nonpositive: false,
         }
     }
 }
@@ -75,7 +80,22 @@ impl AggregateControls {
         let mut controls = Self {
             groups: spec.group_by.iter().cloned().collect(),
             values: spec.values.iter().cloned().collect(),
-            statistics: spec.statistics.iter().copied().collect(),
+            statistics: spec
+                .statistics
+                .iter()
+                .copied()
+                .filter(|statistic| !matches!(statistic, Statistic::Percentile(_)))
+                .collect(),
+            percentiles: spec
+                .statistics
+                .iter()
+                .filter_map(|statistic| match statistic {
+                    Statistic::Percentile(at) => Some(at.level().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+            skip_nonpositive: spec.skip_nonpositive,
             confidence: spec.confidence,
             empty_windows: spec.empty_windows,
             ..Self::default()
@@ -172,16 +192,16 @@ impl AggregateControls {
         );
         ui.label("Statistics");
         ui.horizontal_wrapped(|ui| {
-            // The interval's two ends are one choice.
+            // An interval's two ends are one choice.
             for stat in Statistic::ALL
                 .into_iter()
-                .filter(|stat| *stat != Statistic::CiHigh)
+                .filter(|stat| !matches!(stat, Statistic::CiHigh | Statistic::GeoCiHigh))
             {
                 let mut selected = self.statistics.contains(&stat);
-                let label = if stat == Statistic::CiLow {
-                    "ci"
-                } else {
-                    stat.name()
+                let label = match stat {
+                    Statistic::CiLow => "ci".into(),
+                    Statistic::GeoCiLow => "geoci".into(),
+                    _ => stat.name(),
                 };
                 let mut response = ui.checkbox(&mut selected, label);
                 response = match stat {
@@ -199,6 +219,25 @@ impl AggregateControls {
                          of freedom: two columns, such as pm25_ci95_low and pm25_ci95_high.\n\n\
                          {INDEPENDENT_READINGS}"
                     )),
+                    Statistic::GeoMean => response.on_hover_text(
+                        "Geometric mean: the exponential of the mean of the logarithms, for \
+                         skewed readings such as concentrations. It takes only readings above \
+                         zero",
+                    ),
+                    Statistic::GeoStd => response.on_hover_text(
+                        "Geometric standard deviation, a ratio with no unit: about two thirds \
+                         of log-normal readings are between the geometric mean divided and \
+                         multiplied by it",
+                    ),
+                    Statistic::GeoCiLow => response.on_hover_text(format!(
+                        "Confidence interval for the geometric mean, from Student's t on the \
+                         logarithms: two columns, such as pm25_geoci95_low and \
+                         pm25_geoci95_high.\n\n{INDEPENDENT_READINGS}"
+                    )),
+                    Statistic::Nonpositive => response.on_hover_text(
+                        "How many readings are at or below zero, which a geometric mean \
+                         cannot take",
+                    ),
                     Statistic::TwMean => response.on_hover_text(
                         "Time-weighted mean: each reading counts for the time until its \
                          monitor's next one, up to twice the monitor's usual interval, so \
@@ -222,11 +261,20 @@ impl AggregateControls {
                     _ => response,
                 };
                 if response.changed() {
-                    let both = [stat, Statistic::CiHigh];
-                    let stats = if stat == Statistic::CiLow {
-                        &both[..]
-                    } else {
-                        &both[..1]
+                    // A geometric statistic brings the count of the
+                    // readings it cannot take.
+                    let stats: &[Statistic] = match (stat, selected) {
+                        (Statistic::CiLow, _) => &[Statistic::CiLow, Statistic::CiHigh],
+                        (Statistic::GeoCiLow, false) => {
+                            &[Statistic::GeoCiLow, Statistic::GeoCiHigh]
+                        }
+                        (Statistic::GeoCiLow, true) => &[
+                            Statistic::GeoCiLow,
+                            Statistic::GeoCiHigh,
+                            Statistic::Nonpositive,
+                        ],
+                        (stat, true) if stat.is_geometric() => &[stat, Statistic::Nonpositive],
+                        _ => &[stat],
                     };
                     for stat in stats {
                         if selected {
@@ -238,6 +286,36 @@ impl AggregateControls {
                 }
             }
         });
+        let percentiles = Percentile::list(&self.percentiles);
+        ui.horizontal(|ui| {
+            ui.label("Percentiles");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.percentiles)
+                    .desired_width(90.0)
+                    .hint_text("5, 95"),
+            );
+        })
+        .response
+        .on_hover_text(
+            "Any percentiles, with commas between, each a column such as pm25_p95. They are \
+             interpolated linearly between readings, as the quartiles are",
+        );
+        if let Err(error) = &percentiles {
+            ui.colored_label(ui.visuals().warn_fg_color, error.to_string());
+        }
+        let geometric = self.statistics.iter().any(|stat| stat.is_geometric());
+        if geometric {
+            ui.checkbox(
+                &mut self.skip_nonpositive,
+                "Leave out readings at or below zero",
+            )
+            .on_hover_text(
+                "A geometric mean takes only readings above zero. Unticked, it is blank where \
+                 there are others, and nonpositive counts them. Leaving them out raises the \
+                 mean. For readings below a detection limit, calculate a column that replaces \
+                 them first, such as with the limit divided by sqrt(2)",
+            );
+        }
         let needs_threshold = self.statistics.contains(&Statistic::TimeAbove)
             || self.statistics.contains(&Statistic::PctAbove);
         let threshold = self
@@ -258,7 +336,7 @@ impl AggregateControls {
             .response
             .on_hover_text("time_above and pct_above count readings above this level");
         }
-        if self.statistics.contains(&Statistic::CiLow) {
+        if self.statistics.iter().any(|stat| stat.is_interval()) {
             ui.horizontal(|ui| {
                 ui.label("Confidence level");
                 ui.add(
@@ -468,9 +546,14 @@ impl AggregateControls {
         let available_time = !temporal || has_time;
         let events_ready = (!self.events_enabled || matches!(events, Some(Some(_))))
             && (!needs_threshold || threshold.is_some());
+        let mut statistics: Vec<_> = self.statistics.iter().copied().collect();
+        let typed = percentiles.is_ok();
+        let percentiles: BTreeSet<_> = percentiles.into_iter().flatten().collect();
+        statistics.extend(percentiles.into_iter().map(Statistic::Percentile));
         ui.add_enabled(
             idle && !self.values.is_empty()
-                && !self.statistics.is_empty()
+                && !statistics.is_empty()
+                && typed
                 && available_time
                 && events_ready,
             egui::Button::new("Apply aggregation"),
@@ -489,7 +572,8 @@ impl AggregateControls {
                 .filter(|field| self.values.contains(*field))
                 .cloned()
                 .collect(),
-            statistics: self.statistics.iter().copied().collect(),
+            statistics,
+            skip_nonpositive: self.skip_nonpositive && geometric,
             time,
             calendar,
             completeness,
