@@ -1,0 +1,61 @@
+tag_levels = ["home"]
+
+[[schemas]]
+id = "m"
+version = 1
+timestamp = "timestamp"
+time_zone = "Europe/London"
+missing = ["NA", ""]
+
+[schemas.csv]
+header_row = 9
+data_row = 10
+
+[schemas.csv.header_metadata]
+columns = [["installed_at", "datetime"], ["before", "number"], ["after", "number"], ["volume", "number"], ["filter", "text"], ["place", "text"]]
+
+[[schemas.calculated_columns]]
+name = "sampled"
+expression = "if(is_missing(volume), 1.44, volume)"
+
+[[schemas.calculated_columns]]
+name = "gravimetric"
+expression = "(after - before) / sampled * 1000"
+
+[[schemas.calculated_columns]]
+name = "factor"
+expression = "gravimetric / mean(pm)"
+
+[[schemas.calculated_columns]]
+name = "corrected"
+expression = "if(filter == 'PTFE', pm * factor * 0.9, pm * factor)"
+
+# The home is a folder's name, whose type no schema declares.
+[[schemas.calculated_columns]]
+name = "in_first"
+expression = "if(home == 'H1', pm * 2, pm)"
+
+[[schemas.fields]]
+name = "pm"
+source = "pm"
+kind = "number"
+
+[[schemas.fields]]
+name = "co"
+source = "co"
+kind = "number"
+
+[[schemas.fields]]
+name = "flag"
+source = "flag"
+kind = "text"
+
+[[schemas.fields]]
+name = "lon"
+source = "lon"
+kind = "number"
+
+[[schemas.fields]]
+name = "lat"
+source = "lat"
+kind = "number"

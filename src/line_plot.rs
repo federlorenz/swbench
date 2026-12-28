@@ -630,7 +630,8 @@ pub fn prepare_plot(
     // Readings over source-local time follow the clock of their source, which
     // goes back an hour once a year and forward once: lines follow them in
     // real (UTC) time, so the repeated hour is a second trace rather than a
-    // zigzag between two hours, and the skipped hour is no gap.
+    // zigzag between two hours, and the skipped hour is no gap. An events plot
+    // counts minutes from each start, so it takes the real times themselves.
     let real_slot = (time_x
         && !table.is_aggregated()
         && table.time_basis == crate::table_view::TimeBasis::SourceLocal
@@ -648,11 +649,17 @@ pub fn prepare_plot(
     let window_ms = table.aggregation_time_bin().map(|bin| bin.width_ms());
     /// Each path's points, their bands if the table has any, the real times
     /// of readings over source-local time, if they follow it, and an events
-    /// plot's marker values. What there is none of stays empty: with many
-    /// millions of readings, it would take most of the memory.
+    /// plot's marker values with their times, also where Y is missing. What
+    /// there is none of stays empty: with many millions of readings, it would
+    /// take most of the memory.
     type Paths = BTreeMap<
         (Value, Option<usize>, Option<i64>),
-        (Vec<(f64, Option<f64>)>, Vec<Band>, Vec<f64>, Vec<Value>),
+        (
+            Vec<(f64, Option<f64>)>,
+            Vec<Band>,
+            Vec<f64>,
+            Vec<(f64, Value)>,
+        ),
     >;
     // Intern grouping values once per row and retain an independent path map
     // for each axis pairing. Rows without valid measurements never form a legend item.
@@ -718,6 +725,10 @@ pub fn prepare_plot(
                     },
                     _ => None,
                 };
+                let (time, real) = match real {
+                    Some(real) if events => (real, None),
+                    real => (time, real),
+                };
                 for (y_index, (&y_slot, paths)) in y_slots.iter().zip(pairs).enumerate() {
                     let number = match row[y_slot] {
                         Value::Number(n) if n.is_finite() => Some(n),
@@ -733,7 +744,8 @@ pub fn prepare_plot(
                         }
                         _ => None,
                     };
-                    if number.is_none() && interval.is_some() {
+                    let left_out = number.is_none() && interval.is_some();
+                    if left_out && marker_slot.is_none() {
                         continue;
                     }
                     // Known cadences are measured per source. Keep those paths independent
@@ -749,15 +761,18 @@ pub fn prepare_plot(
                     let path = paths
                         .entry((identifier.clone(), source_key, interval))
                         .or_default();
+                    if let Some(slot) = marker_slot {
+                        path.3.push((time, row[slot].clone()));
+                    }
+                    if left_out {
+                        continue;
+                    }
                     path.0.push((time, number));
                     if band_slots[y_index].iter().any(Option::is_some) {
                         path.1
                             .push([spread(sd), spread(se), low.zip(high), q1.zip(q3)]);
                     }
                     path.2.extend(real);
-                    if let Some(slot) = marker_slot {
-                        path.3.push(row[slot].clone());
-                    }
                 }
             }
         }
@@ -785,7 +800,7 @@ pub fn prepare_plot(
                 .map(
                     |((_, _, interval), (mut path, mut band, mut real, mut markers))| {
                         // In real time order: the readings' own times, or their X.
-                        let follows_clock = real_slot.is_some() && x == "timestamp";
+                        let follows_clock = real_slot.is_some() && x == "timestamp" && !events;
                         let time = |index: usize| real.get(index).copied().unwrap_or(path[index].0);
                         if !(0..path.len()).is_sorted_by(|&a, &b| time(a) <= time(b)) {
                             let mut order: Vec<usize> = (0..path.len()).collect();
@@ -794,15 +809,14 @@ pub fn prepare_plot(
                             path = in_order(path, &order);
                             band = in_order(band, &order);
                             real = in_order(real, &order);
-                            markers = in_order(markers, &order);
                         }
+                        markers.sort_by(|(a, _), (b, _)| a.total_cmp(b));
                         // Where the marker changes, after its first reading, whose
                         // value may have started before the readings did.
                         let changes: Vec<(f64, Value)> = markers
                             .windows(2)
-                            .zip(&path[1..])
-                            .filter(|(pair, _)| pair[0] != pair[1])
-                            .map(|(pair, point)| (point.0, pair[1].clone()))
+                            .filter(|pair| pair[0].1 != pair[1].1)
+                            .map(|pair| pair[1].clone())
                             .collect();
                         let (path, band) = with_gaps(path, band, real, interval, follows_clock);
                         ((path, band), changes)
