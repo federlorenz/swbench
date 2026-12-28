@@ -779,6 +779,7 @@ mod link_rule;
 mod linked_columns;
 mod project_links;
 mod project_map;
+mod project_plan;
 mod project_view;
 mod project_views;
 pub use extension::{

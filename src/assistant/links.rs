@@ -217,6 +217,61 @@ impl AssistantLinks {
         changes.iter().map(count).collect()
     }
 
+    /// A link's name, which rows match, and what of a row that matches
+    /// several.
+    fn described(&self, link: &AssistantLink) -> String {
+        let several = match &link.rule.several {
+            Several::Summarise => {
+                "Several matches are summarised: give each column a summary.".to_owned()
+            }
+            Several::First { by } => {
+                format!("Of several matches, the one with the lowest `{by}` is taken.")
+            }
+            Several::Last { by } => {
+                format!("Of several matches, the one with the highest `{by}` is taken.")
+            }
+            Several::Smallest { of } => {
+                format!("Of several matches, the one with the smallest `{of}` is taken.")
+            }
+            Several::Repeat => "A row that matches several is repeated for each, so the table \
+                                gets longer."
+                .to_owned(),
+            Several::Stop if self.proposes_several => {
+                "What to do with a row that matches several is open: if some can, give \
+                 \"several\", which the user will be asked to agree to; without it the link \
+                 stops at such a row."
+                    .to_owned()
+            }
+            Several::Stop => "What to do with a row that matches several is for the user to \
+                              decide: leave out \"several\" and summaries."
+                .to_owned(),
+        };
+        format!("\"{}\": {}. {several}", link.name, link.matches())
+    }
+
+    /// The links alone, for a plan that describes the other datasets
+    /// themselves; only a linked view has its columns listed.
+    pub(super) fn listed(&self) -> String {
+        let mut text = String::new();
+        for link in &self.links {
+            // That it stops at several is said once, for all the links.
+            text.push_str(&match link.rule.several {
+                Several::Stop => format!("- \"{}\": {}.", link.name, link.matches()),
+                _ => format!("- {}", self.described(link)),
+            });
+            if link.rule.view.is_some() {
+                let columns = link.columns.iter().map(|(name, _)| format!("`{name}`"));
+                let columns: Vec<_> = columns.collect();
+                text.push_str(&format!(" Its columns: {}.", columns.join(", ")));
+            }
+            text.push('\n');
+        }
+        for (dataset, why) in &self.unsettled {
+            text.push_str(&format!("- {dataset} can't be used yet: {why}\n"));
+        }
+        text
+    }
+
     /// The other datasets and their columns, for the prompt. Those with many
     /// columns have only the ones that `mentions` picks described.
     pub(super) fn section(&self, mentions: impl Fn(&[String]) -> BTreeSet<String>) -> String {
@@ -230,34 +285,7 @@ impl AssistantLinks {
              these links, with a use_link step.\n",
         );
         for link in &self.links {
-            text.push_str(&format!(
-                "\nLink \"{}\": {}. {}\n",
-                link.name,
-                link.matches(),
-                match &link.rule.several {
-                    Several::Summarise =>
-                        "Several matches are summarised: give each column a summary.".to_owned(),
-                    Several::First { by } =>
-                        format!("Of several matches, the one with the lowest `{by}` is taken."),
-                    Several::Last { by } =>
-                        format!("Of several matches, the one with the highest `{by}` is taken."),
-                    Several::Smallest { of } =>
-                        format!("Of several matches, the one with the smallest `{of}` is taken."),
-                    Several::Repeat =>
-                        "A row that matches several is repeated for each, so the table gets \
-                         longer."
-                            .to_owned(),
-                    Several::Stop if self.proposes_several =>
-                        "What to do with a row that matches several is open: if some can, give \
-                         \"several\", which the user will be asked to agree to; without it the \
-                         link stops at such a row."
-                            .to_owned(),
-                    Several::Stop =>
-                        "What to do with a row that matches several is for the user to decide: \
-                         leave out \"several\" and summaries."
-                            .to_owned(),
-                }
-            ));
+            text.push_str(&format!("\nLink {}\n", self.described(link)));
             let names: Vec<String> = link.columns.iter().map(|(name, _)| name.clone()).collect();
             let mentioned = mentions(&names);
             let described =

@@ -6,8 +6,10 @@ use super::project_links::settle_for_assistant;
 use super::*;
 use crate::assistant::{
     analysis::{self, MadeView, Plan, PlanLayout, PlannedView},
-    connection::Attempt,
+    connection::{Attempt, Connection},
     links::AssistantLinks,
+    project_plan::check_project_plan,
+    PromptParts,
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -17,11 +19,13 @@ use std::sync::{
 #[derive(Default)]
 pub(super) struct AnalysisWindow {
     pub(super) open: bool,
-    request: String,
+    /// Whether it is about the whole project.
+    pub(super) of_project: bool,
+    pub(super) request: String,
     /// The model's reply, or one pasted from a chat assistant.
-    reply: String,
+    pub(super) reply: String,
     /// The plan read from the reply, as edited, with which views to open.
-    plan: Option<EditedPlan>,
+    pub(super) plan: Option<EditedPlan>,
     /// Why the reply could not be read.
     unread: Option<String>,
     asking: Option<Asking>,
@@ -32,37 +36,97 @@ pub(super) struct AnalysisWindow {
     /// Close the Reply section on the next frame, once a model's plan is in.
     fold_reply: bool,
     /// The plan's views being made, in the background.
-    making: Option<Making>,
+    pub(super) making: Option<Making>,
 }
 
-/// Views being made from a plan: each is opened as it is made.
-struct Making {
-    model: String,
-    receiver: mpsc::Receiver<MakeEvent>,
-    cancelled: Arc<AtomicBool>,
-    /// The dataset the views are for.
-    revision: Arc<Revision>,
+/// Views being made from a plan: each is opened, or kept in the project, as
+/// it is made.
+pub(super) struct Making {
+    pub(super) model: String,
+    pub(super) receiver: mpsc::Receiver<MakeEvent>,
+    pub(super) cancelled: Arc<AtomicBool>,
+    pub(super) of: MadeFor,
     /// The plan's views being made, by their place in the plan.
-    indices: Vec<usize>,
-    done: usize,
-    /// How many views were opened.
-    opened: usize,
-    report: Vec<super::views_file::ImportedView>,
+    pub(super) indices: Vec<usize>,
+    pub(super) done: usize,
+    /// How many views were opened, or kept.
+    pub(super) opened: usize,
+    pub(super) report: Vec<super::views_file::ImportedView>,
     first: Option<u64>,
 }
 
-enum MakeEvent {
-    Made(MadeView),
+/// What views are being made for.
+pub(super) enum MadeFor {
+    Dataset(Arc<Revision>),
+    Project(Arc<project_plan::Gathered>),
+}
+
+/// Once they are not wanted, as when the dataset or project is closed.
+impl Drop for Making {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Making {
+    /// Work through `plan` in the background with `make`, which is told when
+    /// to stop and tells of each view.
+    pub(super) fn start(
+        ctx: &egui::Context,
+        model: String,
+        of: MadeFor,
+        indices: Vec<usize>,
+        make: impl FnOnce(&dyn Fn() -> bool, &mut dyn FnMut(MadeView)) -> Result<()> + Send + 'static,
+    ) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&cancelled);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = make(&|| stop.load(Ordering::Relaxed), &mut |view| {
+                let _ = sender.send(MakeEvent::Made(Box::new(view)));
+                ctx.request_repaint();
+            });
+            let _ = sender.send(MakeEvent::Finished(result));
+            ctx.request_repaint();
+        });
+        Self {
+            model,
+            receiver,
+            cancelled,
+            of,
+            indices,
+            done: 0,
+            opened: 0,
+            report: Vec::new(),
+            first: None,
+        }
+    }
+
+    /// What was made since last asked, if anything.
+    pub(super) fn next(&self) -> Option<MakeEvent> {
+        match self.receiver.try_recv() {
+            Ok(event) => Some(event),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(MakeEvent::Finished(Err(
+                anyhow::anyhow!("Making the views stopped"),
+            ))),
+        }
+    }
+}
+
+pub(super) enum MakeEvent {
+    Made(Box<MadeView>),
     Finished(Result<()>),
 }
 
-struct EditedPlan {
-    plan: Plan,
-    ticked: Vec<bool>,
+pub(super) struct EditedPlan {
+    pub(super) plan: Plan,
+    pub(super) ticked: Vec<bool>,
 }
 
 impl EditedPlan {
-    fn new(plan: Plan) -> Self {
+    pub(super) fn new(plan: Plan) -> Self {
         Self {
             ticked: vec![true; plan.views.len()],
             plan,
@@ -70,7 +134,7 @@ impl EditedPlan {
     }
 
     /// The ticked views, as a plan of their own.
-    fn chosen(&self) -> Plan {
+    pub(super) fn chosen(&self) -> Plan {
         Plan {
             views: self
                 .plan
@@ -83,6 +147,21 @@ impl EditedPlan {
             ..self.plan.clone()
         }
     }
+
+    /// The places of the ticked views in the plan.
+    pub(super) fn places(&self) -> Vec<usize> {
+        let ticked = self.ticked.iter().enumerate();
+        ticked
+            .filter(|(_, ticked)| **ticked)
+            .map(|(index, _)| index)
+            .collect()
+    }
+}
+
+/// What a plan is asked for: a dataset, by its views' names, or a project.
+enum PlanOf {
+    Dataset(Vec<String>),
+    Project(project_plan::Gathered),
 }
 
 struct Asking {
@@ -95,9 +174,21 @@ impl Desktop {
     /// Tools › Analysis assistant….
     pub(super) fn analysis_window(&mut self, ctx: &egui::Context) {
         self.collect_made_views();
-        if !self.open.analysis.open {
-            return;
+        self.collect_project_views();
+        if self.projects.analysis.open && self.projects.project.is_some() {
+            // Its window is drawn in place of the dataset's, which waits.
+            let project = std::mem::take(&mut self.projects.analysis);
+            let own = std::mem::replace(&mut self.open.analysis, project);
+            self.open.analysis.of_project = true;
+            self.draw_analysis_window(ctx);
+            self.projects.analysis = std::mem::replace(&mut self.open.analysis, own);
+        } else if self.open.analysis.open {
+            self.draw_analysis_window(ctx);
         }
+        self.switch_analysis();
+    }
+
+    fn draw_analysis_window(&mut self, ctx: &egui::Context) {
         self.collect_plan();
         let mut open = true;
         egui::Window::new("Analysis assistant")
@@ -111,42 +202,16 @@ impl Desktop {
     }
 
     fn analysis_contents(&mut self, ui: &mut egui::Ui) {
-        let (true, Some(revision)) = (self.open.document.is_some(), self.open.revision.clone())
-        else {
+        self.analysis_scope(ui);
+        let of_project = self.open.analysis.of_project;
+        if !of_project && (self.open.document.is_none() || self.open.revision.is_none()) {
             ui.weak("Open a dataset to ask about it.");
             return;
-        };
-        ui.weak(
-            "Ask which views would answer a question about the whole dataset. The \
-             assistant reads the dataset's info text, its columns and its views, never \
-             its readings, and proposes views to make, each with its info text.",
-        );
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.strong("About the dataset");
-            if ui
-                .small_button("Edit info")
-                .on_hover_text("Open the dataset's Info tab")
-                .clicked()
-            {
-                self.open_info();
-            }
-        });
-        let info = self.open.document.as_ref().map_or("", |doc| doc.info());
-        if info.is_empty() {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                "The dataset has no info text. Describing what it holds, how it was \
-                 collected and what you want to learn from it helps the assistant plan.",
-            );
+        }
+        if of_project {
+            self.about_project(ui);
         } else {
-            let lines: Vec<&str> = info.lines().take(4).collect();
-            let more = info.lines().count() > lines.len();
-            ui.weak(format!(
-                "{}{}",
-                lines.join("\n"),
-                if more { "\n…" } else { "" }
-            ));
+            self.about_dataset(ui);
         }
         ui.add_space(6.0);
         ui.strong("Request");
@@ -155,11 +220,16 @@ impl Desktop {
                 .id_salt("analysis_request")
                 .desired_rows(3)
                 .desired_width(f32::INFINITY)
-                .hint_text(
-                    "For example: an overview of what this dataset holds and how complete it is",
-                ),
+                .hint_text(if of_project {
+                    "For example: an overview of the whole study, and what is missing in it"
+                } else {
+                    "For example: an overview of what this dataset holds and how complete it is"
+                }),
         );
-        let (_, hindrances) = self.assistant_offers();
+        let hindrances = match of_project {
+            true => self.project_hindrances(),
+            false => self.assistant_offers().1,
+        };
         if let Some(chosen) = settle_for_assistant(ui, &hindrances) {
             self.bring_column(ui.ctx(), chosen);
         }
@@ -234,9 +304,10 @@ impl Desktop {
                 .clicked();
         });
         if copy || show {
-            let links = self.planning_links();
-            let doc = self.open.document.as_ref().unwrap();
-            match analysis::prompt(doc, &revision, &self.open.analysis.request, &links) {
+            match self
+                .plan_prompt_parts()
+                .map(|parts| parts.fixed + &parts.view)
+            {
                 Ok(prompt) if show => self.open.analysis.shown_prompt = Some(prompt),
                 Ok(prompt) => {
                     self.status = format!(
@@ -258,7 +329,7 @@ impl Desktop {
             self.run_local_action(&ctx, super::local_models_panel::LocalAction::Use(model));
         }
         if start {
-            self.start_planning(ui.ctx(), &revision);
+            self.start_planning(ui.ctx());
         }
         if let Some((note, warning)) = &self.open.analysis.asked {
             if *warning {
@@ -316,6 +387,41 @@ impl Desktop {
         }
     }
 
+    fn about_dataset(&mut self, ui: &mut egui::Ui) {
+        ui.weak(
+            "Ask which views would answer a question about the whole dataset. The \
+             assistant reads the dataset's info text, its columns and its views, never \
+             its readings, and proposes views to make, each with its info text.",
+        );
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.strong("About the dataset");
+            if ui
+                .small_button("Edit info")
+                .on_hover_text("Open the dataset's Info tab")
+                .clicked()
+            {
+                self.open_info();
+            }
+        });
+        let info = self.open.document.as_ref().map_or("", |doc| doc.info());
+        if info.is_empty() {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "The dataset has no info text. Describing what it holds, how it was \
+                 collected and what you want to learn from it helps the assistant plan.",
+            );
+        } else {
+            let lines: Vec<&str> = info.lines().take(4).collect();
+            let more = info.lines().count() > lines.len();
+            ui.weak(format!(
+                "{}{}",
+                lines.join("\n"),
+                if more { "\n…" } else { "" }
+            ));
+        }
+    }
+
     /// Read the reply's plan, replacing the one shown.
     fn read_plan(&mut self) {
         match analysis::parse_plan(&self.open.analysis.reply) {
@@ -339,28 +445,53 @@ impl Desktop {
         AssistantLinks::read(&document.workspace, &self.assistant_offers().0, false)
     }
 
-    fn start_planning(&mut self, ctx: &egui::Context, revision: &Revision) {
-        let links = self.planning_links();
-        let Some(doc) = &self.open.document else {
-            return;
-        };
-        let settings = &self.app_settings.assistant;
+    /// What is sent for a plan, of the dataset or the project.
+    fn plan_prompt_parts(&self) -> Result<PromptParts> {
         let request = &self.open.analysis.request;
-        let parts = match analysis::prompt_parts(doc, revision, request, &links) {
-            Ok(parts) => parts,
+        if self.open.analysis.of_project {
+            return self.gather_project()?.plan.prompt_parts(request);
+        }
+        let links = self.planning_links();
+        let doc = self.open.document.as_ref().context("Open a dataset")?;
+        let revision = self.open.revision.as_ref().context("Open a dataset")?;
+        analysis::prompt_parts(doc, revision, request, &links)
+    }
+
+    /// The names of the dataset's views.
+    fn dataset_view_names(&self) -> Vec<String> {
+        let views = self.open.document.as_ref().map(analysis::dataset_views);
+        let views = views.unwrap_or_default().into_iter();
+        views.map(|(name, _)| name).collect()
+    }
+
+    /// The model to ask, with its key if it needs one.
+    pub(super) fn model_to_ask(&self) -> (Connection, Option<String>) {
+        let connection = self.app_settings.assistant.connection.clone();
+        let key = Some(self.assistant_key.trim().to_owned())
+            .filter(|key| !key.is_empty())
+            .or_else(|| connection.key_from_environment());
+        (connection, key)
+    }
+
+    fn start_planning(&mut self, ctx: &egui::Context) {
+        let request = &self.open.analysis.request;
+        let ready = if self.open.analysis.of_project {
+            self.gather_project().and_then(|project| {
+                let parts = project.plan.prompt_parts(request)?;
+                Ok((parts, PlanOf::Project(project)))
+            })
+        } else {
+            let parts = self.plan_prompt_parts();
+            parts.map(|parts| (parts, PlanOf::Dataset(self.dataset_view_names())))
+        };
+        let (parts, of) = match ready {
+            Ok(ready) => ready,
             Err(error) => {
                 self.show_error(error);
                 return;
             }
         };
-        let names: Vec<String> = analysis::dataset_views(doc)
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect();
-        let connection = settings.connection.clone();
-        let key = Some(self.assistant_key.trim().to_owned())
-            .filter(|key| !key.is_empty())
-            .or_else(|| connection.key_from_environment());
+        let (connection, key) = self.model_to_ask();
         let (sender, receiver) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&cancelled);
@@ -368,12 +499,15 @@ impl Desktop {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let length = parts.fixed.len() + parts.view.len();
-            let result =
-                analysis::ask_for_plan(&connection, key.as_deref(), parts, &names, &|| {
-                    stop.load(Ordering::Relaxed)
-                })
-                .map(|attempt| (attempt, length));
-            let _ = sender.send(result);
+            let stop = || stop.load(Ordering::Relaxed);
+            let key = key.as_deref();
+            let result = match of {
+                PlanOf::Dataset(names) => {
+                    analysis::ask_for_plan(&connection, key, parts, &names, &stop)
+                }
+                PlanOf::Project(project) => project.plan.ask(&connection, key, parts, &stop),
+            };
+            let _ = sender.send(result.map(|attempt| (attempt, length)));
             ctx.request_repaint();
         });
         self.open.analysis.asked = None;
@@ -430,17 +564,9 @@ impl Desktop {
 
     /// The plan, to edit, and the buttons that use it.
     fn plan_editor(&mut self, ui: &mut egui::Ui) {
-        let names: Vec<String> = self
-            .open
-            .document
-            .as_ref()
-            .map(|doc| {
-                analysis::dataset_views(doc)
-                    .into_iter()
-                    .map(|(name, _)| name)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let of_project = self.open.analysis.of_project;
+        let names = self.dataset_view_names();
+        let (datasets, views) = self.project_names();
         let Some(edited) = &mut self.open.analysis.plan else {
             return;
         };
@@ -457,10 +583,11 @@ impl Desktop {
                         .wrap()
                         .selectable(true),
                 );
-                add_notes = ui
-                    .small_button("Add to dataset info")
-                    .on_hover_text("Add the notes to the end of the dataset's info text")
-                    .clicked();
+                add_notes = !of_project
+                    && ui
+                        .small_button("Add to dataset info")
+                        .on_hover_text("Add the notes to the end of the dataset's info text")
+                        .clicked();
             });
         }
         if edited.plan.views.is_empty() {
@@ -473,9 +600,15 @@ impl Desktop {
             .zip(&mut edited.ticked)
             .enumerate()
         {
-            planned_view_editor(ui, index, view, ticked);
+            let datasets = of_project.then_some(&datasets[..]);
+            planned_view_editor(ui, index, view, ticked, datasets);
         }
-        if let Some(problems) = analysis::check_plan(&edited.chosen(), &names) {
+        let chosen = edited.chosen();
+        let problems = match of_project {
+            true => check_project_plan(&chosen, &datasets, &views),
+            false => analysis::check_plan(&chosen, &names),
+        };
+        if let Some(problems) = problems {
             ui.colored_label(ui.visuals().warn_fg_color, problems);
         }
         let count = edited.ticked.iter().filter(|ticked| **ticked).count();
@@ -509,22 +642,33 @@ impl Desktop {
                             count > 0 && idle,
                             egui::Button::new(format!("Make {views}")),
                         )
-                        .on_hover_text(
+                        .on_hover_text(format!(
                             "Make each ticked view in turn: its info text, then the steps the \
-                             model proposes for its request, keeping those that fit. Views \
-                             open as they are made.",
-                        )
+                             model proposes for its request, keeping those that fit. {}",
+                            match of_project {
+                                true => "Each is kept in the project as it is made.",
+                                false => "Views open as they are made.",
+                            }
+                        ))
                         .clicked();
                 }
                 open = ui
                     .add_enabled(
                         count > 0 && idle,
-                        egui::Button::new(format!("Open {views}")),
+                        egui::Button::new(match of_project {
+                            true => format!("Add {views}"),
+                            false => format!("Open {views}"),
+                        }),
                     )
-                    .on_hover_text(
-                        "Open each ticked view with only its info text. Its request waits in \
+                    .on_hover_text(format!(
+                        "{} each ticked view with only its info text. Its request waits in \
                          the view's Assistant section, to ask for its steps there.",
-                    )
+                        if of_project {
+                            "Keep in the project"
+                        } else {
+                            "Open"
+                        }
+                    ))
                     .clicked();
             });
         }
@@ -532,13 +676,21 @@ impl Desktop {
             self.add_notes_to_info();
         }
         if open {
-            if let Err(error) = self.open_plan() {
+            let done = match of_project {
+                true => self.add_project_plan(),
+                false => self.open_plan(),
+            };
+            if let Err(error) = done {
                 self.show_error(error);
             }
         }
         if make {
             let ctx = ui.ctx().clone();
-            self.make_plan(&ctx);
+            if !of_project {
+                self.make_plan(&ctx);
+            } else if let Err(error) = self.make_project_plan(&ctx) {
+                self.show_error(error);
+            }
         }
     }
 
@@ -605,62 +757,33 @@ impl Desktop {
             return;
         };
         let plan = edited.chosen();
-        let indices: Vec<usize> = edited
-            .ticked
-            .iter()
-            .enumerate()
-            .filter(|(_, ticked)| **ticked)
-            .map(|(index, _)| index)
-            .collect();
+        let indices = edited.places();
         let dataset_views = analysis::dataset_views(doc);
-        let settings = &self.app_settings.assistant;
-        let connection = settings.connection.clone();
-        let style = settings.style();
-        let key = Some(self.assistant_key.trim().to_owned())
-            .filter(|key| !key.is_empty())
-            .or_else(|| connection.key_from_environment());
-        let (sender, receiver) = mpsc::channel();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let stop = Arc::clone(&cancelled);
+        let style = self.app_settings.assistant.style();
+        let (connection, key) = self.model_to_ask();
         let model = connection.model.trim().to_owned();
-        let thread_revision = Arc::clone(&revision);
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let result = analysis::make_views(
-                &connection,
-                key.as_deref(),
-                &thread_revision,
-                &plan,
-                |name| {
-                    dataset_views
-                        .iter()
-                        .find(|(view, _)| view == name)
-                        .map(|(_, history)| history.clone())
-                },
-                style,
-                &links,
-                &|| stop.load(Ordering::Relaxed),
-                |view| {
-                    let _ = sender.send(MakeEvent::Made(view));
-                    ctx.request_repaint();
-                },
-            );
-            let _ = sender.send(MakeEvent::Finished(result));
-            ctx.request_repaint();
-        });
+        let of = MadeFor::Dataset(Arc::clone(&revision));
         self.status = format!("Making {} views with {model}…", indices.len());
         self.error = false;
-        self.open.analysis.making = Some(Making {
-            model,
-            receiver,
-            cancelled,
-            revision,
-            indices,
-            done: 0,
-            opened: 0,
-            report: Vec::new(),
-            first: None,
+        let making = Making::start(ctx, model, of, indices, move |stop, made| {
+            let dataset_view = |name: &str| {
+                let mut views = dataset_views.iter();
+                let (_, history) = views.find(|(view, _)| view == name)?;
+                Some(history.clone())
+            };
+            analysis::make_views(
+                &connection,
+                key.as_deref(),
+                &revision,
+                &plan,
+                dataset_view,
+                style,
+                &links,
+                stop,
+                made,
+            )
         });
+        self.open.analysis.making = Some(making);
     }
 
     /// Open each view made since the last frame, and finish when all are.
@@ -673,19 +796,18 @@ impl Desktop {
                 .open
                 .revision
                 .as_ref()
-                .is_some_and(|revision| Arc::ptr_eq(revision, &making.revision));
+                .zip(match &making.of {
+                    MadeFor::Dataset(of) => Some(of),
+                    MadeFor::Project(_) => None,
+                })
+                .is_some_and(|(revision, of)| Arc::ptr_eq(revision, of));
             if !same_dataset {
                 // The dataset was closed or replaced: its views are not wanted.
-                making.cancelled.store(true, Ordering::Relaxed);
                 self.open.analysis.making = None;
                 return;
             }
-            let event = match making.receiver.try_recv() {
-                Ok(event) => event,
-                Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    MakeEvent::Finished(Err(anyhow::anyhow!("Making the views stopped")))
-                }
+            let Some(event) = making.next() else {
+                return;
             };
             match event {
                 MakeEvent::Made(view) => {
@@ -737,7 +859,7 @@ impl Desktop {
                     );
                 }
                 MakeEvent::Finished(result) => {
-                    let making = self.open.analysis.making.take().unwrap();
+                    let mut making = self.open.analysis.making.take().unwrap();
                     let total = making.indices.len();
                     let made = making.opened;
                     let complete = making
@@ -761,7 +883,7 @@ impl Desktop {
                     };
                     self.error = result.is_err() || complete < total;
                     if !making.report.is_empty() {
-                        self.views_report = Some(making.report);
+                        self.views_report = Some(std::mem::take(&mut making.report));
                     }
                     return;
                 }
@@ -779,9 +901,9 @@ impl Desktop {
             .default_size([640.0, 480.0])
             .show(ctx, |ui| {
                 ui.weak(format!(
-                    "{} characters, about {} tokens. The dataset's description, columns, \
-                     metadata values and views are sent, with the columns of datasets its \
-                     project links, never readings.",
+                    "{} characters, about {} tokens. Descriptions, columns, metadata values \
+                     and views are sent, with a project's links and shared filters, never \
+                     readings.",
                     prompt.chars().count(),
                     prompt.len() / 4
                 ));
@@ -798,8 +920,14 @@ impl Desktop {
 }
 
 /// One planned view: whether to open it, and its name, layout, info and
-/// request, to change.
-fn planned_view_editor(ui: &mut egui::Ui, index: usize, view: &mut PlannedView, ticked: &mut bool) {
+/// request, to change; in a project, also which of `datasets` it is of.
+fn planned_view_editor(
+    ui: &mut egui::Ui,
+    index: usize,
+    view: &mut PlannedView,
+    ticked: &mut bool,
+    datasets: Option<&[String]>,
+) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.checkbox(ticked, format!("{}.", index + 1));
@@ -817,6 +945,18 @@ fn planned_view_editor(ui: &mut egui::Ui, index: usize, view: &mut PlannedView, 
                 ));
             }
             _ => {
+                if let Some(datasets) = datasets {
+                    ui.label("Rows of");
+                    let label = view.dataset.clone().unwrap_or_else(|| "Choose…".into());
+                    egui::ComboBox::from_id_salt(("planned_dataset", index))
+                        .selected_text(label)
+                        .show_ui(ui, |ui| {
+                            for name in datasets {
+                                let chosen = Some(name.clone());
+                                ui.selectable_value(&mut view.dataset, chosen, name);
+                            }
+                        });
+                }
                 ui.label("Layout");
                 let label = match view.layout {
                     Some(PlanLayout::Simplified) => "Simplified",
@@ -854,7 +994,7 @@ fn planned_view_editor(ui: &mut egui::Ui, index: usize, view: &mut PlannedView, 
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::{demo, table_view::TableEdit};
 
@@ -888,6 +1028,7 @@ mod tests {
             views: vec![
                 PlannedView {
                     name: "Hourly PM2.5".into(),
+                    dataset: None,
                     layout: Some(PlanLayout::Full),
                     start_from: None,
                     info: "Hourly mean PM2.5 at each site.".into(),
@@ -895,6 +1036,7 @@ mod tests {
                 },
                 PlannedView {
                     name: "Left out".into(),
+                    dataset: None,
                     layout: None,
                     start_from: None,
                     info: "i".into(),
@@ -902,6 +1044,7 @@ mod tests {
                 },
                 PlannedView {
                     name: "Hourly means, annotated".into(),
+                    dataset: None,
                     layout: None,
                     start_from: Some(demo::HOURLY_VIEW.into()),
                     info: "The demo's hourly means.".into(),
@@ -973,7 +1116,7 @@ mod tests {
 
     /// A server answering every request as an OpenAI-compatible model with
     /// `reply`; returns its address.
-    fn serve(reply: &'static str) -> String {
+    pub(in crate::desktop) fn serve(reply: &'static str) -> String {
         use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -1025,6 +1168,7 @@ mod tests {
         };
         let planned = |name: &str, start_from: Option<&str>| PlannedView {
             name: name.into(),
+            dataset: None,
             layout: Some(PlanLayout::Full),
             start_from: start_from.map(Into::into),
             info: format!("About {name}."),

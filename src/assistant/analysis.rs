@@ -67,6 +67,11 @@ pub struct PlannedView {
     /// A short name, unlike those of the plan's other views and the
     /// dataset's views.
     pub name: String,
+    /// The dataset of the project whose rows the view starts from, exactly
+    /// as listed. Leave it out with `start_from`, whose dataset the view
+    /// takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dataset: Option<String>,
     /// Which columns the view starts with. Leave it out with `start_from`,
     /// whose columns the view takes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,8 +115,41 @@ impl Plan {
     }
 }
 
-/// The format of a plan, as a JSON Schema.
+/// The format of a dataset's plan, as a JSON Schema.
 pub fn plan_format() -> serde_json::Value {
+    let mut format = format_of_plans();
+    // Its views are all of the one dataset.
+    if let Some(fields) = format
+        .pointer_mut("/$defs/PlannedView/properties")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        fields.remove("dataset");
+    }
+    format
+}
+
+/// The format of a project's plan, whose views each name their dataset.
+pub(super) fn project_plan_format() -> serde_json::Value {
+    let mut format = format_of_plans();
+    for (field, description) in [
+        (
+            "name",
+            "A short name, unlike those of the plan's other views and the project's views.",
+        ),
+        (
+            "start_from",
+            "A view to build on, whose dataset and steps come first: one of those listed under \
+             \"Views of the project\", or an earlier view of the plan. Leave it out to start \
+             from the rows of `dataset`.",
+        ),
+    ] {
+        let place = format!("/$defs/PlannedView/properties/{field}/description");
+        *format.pointer_mut(&place).expect("the field is described") = description.into();
+    }
+    format
+}
+
+fn format_of_plans() -> serde_json::Value {
     serde_json::to_value(schemars::schema_for!(Plan)).expect("a schema serialises")
 }
 
@@ -244,6 +282,7 @@ fn example() -> Result<String> {
         views: vec![
             PlannedView {
                 name: "Completeness by logger".into(),
+                dataset: None,
                 layout: Some(PlanLayout::Simplified),
                 start_from: None,
                 info: "The share of expected readings each logger recorded, day by day. \
@@ -257,6 +296,7 @@ fn example() -> Result<String> {
             },
             PlannedView {
                 name: "Temperature by hour of day".into(),
+                dataset: None,
                 layout: Some(PlanLayout::Simplified),
                 start_from: None,
                 info: "Mean temperature in each room for each hour of the day, across \
@@ -276,20 +316,20 @@ fn example() -> Result<String> {
     ))
 }
 
-/// Instructions, the plan's format and what views can do, ready to give
-/// to an assistant with the dataset's context and the user's request.
-pub fn prompt_parts(
-    doc: &Document,
-    revision: &Revision,
-    request: &str,
-    links: &AssistantLinks,
-) -> Result<PromptParts> {
-    let format = serde_json::to_string(&plan_format())?;
-    let fixed = format!(
+/// What an assistant is told before the data and the request: its task, for
+/// a whole `subject`, the plan's format, how to plan and an example.
+pub(super) fn instructions(
+    format: &serde_json::Value,
+    subject: &str,
+    guide: &str,
+    example: &str,
+) -> Result<String> {
+    let format = serde_json::to_string(format)?;
+    Ok(format!(
         "You plan analyses in SWBench, an app for sensor logfiles \
          and other time-stamped records. The user asks about their whole \
-         dataset, and you propose the views that answer it. A view is one \
-         table, made from the dataset's readings by steps such as filters, \
+         {subject}, and you propose the views that answer it. A view is one \
+         table, made from {}'s readings by steps such as filters, \
          new columns, aggregation and sorting, with at most one plot of that \
          table. You do not write the steps: each view's request is given \
          later to an assistant that writes them. The app shows your plan to \
@@ -304,16 +344,30 @@ pub fn prompt_parts(
          \n\
          # How to plan\n\
          \n\
-         {GUIDE}\n\
+         {guide}\n\
          # What views can do\n\
          \n\
          {}\n\
          # Example\n\
          \n\
-         {}\n",
+         {example}\n",
+        match subject {
+            "dataset" => "the dataset",
+            _ => "one dataset",
+        },
         capabilities(),
-        example()?,
-    );
+    ))
+}
+
+/// Instructions, the plan's format and what views can do, ready to give
+/// to an assistant with the dataset's context and the user's request.
+pub fn prompt_parts(
+    doc: &Document,
+    revision: &Revision,
+    request: &str,
+    links: &AssistantLinks,
+) -> Result<PromptParts> {
+    let fixed = instructions(&plan_format(), "dataset", GUIDE, &example()?)?;
     Ok(PromptParts {
         fixed,
         view: context(doc, revision, request, links)?,
@@ -357,31 +411,7 @@ pub fn context(
         }
     }
     let asked = format!("{request} {}", doc.info());
-    for (layout, title, about) in [
-        (
-            TableLayout::Full,
-            "Full View",
-            "one column for each schema's field, beside the source and metadata columns",
-        ),
-        (
-            TableLayout::Simplified,
-            "Simplified View",
-            "one column for each measurement, whichever schema read it",
-        ),
-    ] {
-        let settings = TableHistory::new(layout).settings()?;
-        let fields = view_columns(revision, &settings).selected;
-        let kinds = table_field_kinds(revision, &settings, &fields)?;
-        text.push_str(&format!(
-            "\n# Columns of the {title}\n\nThe {title} (layout \"{}\") has {about}.\n",
-            match layout {
-                TableLayout::Simplified => "simplified",
-                _ => "full",
-            }
-        ));
-        let mentioned = mentioned_columns(&fields, &TableHistory::default(), &asked);
-        columns_section(&mut text, revision, &settings, &fields, &kinds, &mentioned);
-    }
+    layouts_section(&mut text, "#", revision, &asked, true)?;
     if !links.is_empty() {
         text.push_str(
             &links.section(|names| mentioned_columns(names, &TableHistory::default(), &asked)),
@@ -398,54 +428,113 @@ pub fn context(
         text.push_str("None yet.\n");
     }
     for (name, history) in &views {
-        let applied = &history.edits()[..history.cursor()];
-        let steps: Vec<String> = applied
-            .iter()
-            .filter(|step| !matches!(step, TableEdit::Info { .. }))
-            .map(TableEdit::label)
-            .collect();
-        text.push_str(&format!(
-            "- \"{name}\" ({} layout{}){}\n",
-            match history.layout() {
-                TableLayout::Simplified => "simplified",
-                _ => "full",
-            },
-            if steps.is_empty() {
-                String::new()
-            } else {
-                format!("; steps: {}", steps.join("; "))
-            },
-            match history.info() {
-                "" => String::new(),
-                info => format!(
-                    ": {}",
-                    info.split_whitespace().collect::<Vec<_>>().join(" ")
-                ),
-            }
-        ));
-        // The columns, when its steps change them from its layout's.
-        let columns = |history: &TableHistory| {
-            history
-                .settings()
-                .ok()
-                .map(|settings| view_columns(revision, &settings).selected)
-        };
-        let start = columns(&TableHistory::new(history.layout()));
-        if let Some(fields) = columns(history).filter(|fields| Some(fields) != start.as_ref()) {
-            text.push_str(&format!(
-                "  Columns: {}\n",
-                fields
-                    .iter()
-                    .map(|field| format!("`{field}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
+        view_section(&mut text, name, None, history, revision);
     }
     text.push_str("\n# Request\n\n");
     text.push_str(request.trim());
     text.push('\n');
     Ok(text)
+}
+
+/// The columns of each layout, under headings of `level`. The Simplified
+/// View's are left out if they are the same and not `both` are wanted.
+pub(super) fn layouts_section(
+    text: &mut String,
+    level: &str,
+    revision: &Revision,
+    asked: &str,
+    both: bool,
+) -> Result<()> {
+    let mut full = None;
+    for (layout, title, about) in [
+        (
+            TableLayout::Full,
+            "Full View",
+            "one column for each schema's field, beside the source and metadata columns",
+        ),
+        (
+            TableLayout::Simplified,
+            "Simplified View",
+            "one column for each measurement, whichever schema read it",
+        ),
+    ] {
+        let settings = TableHistory::new(layout).settings()?;
+        let fields = view_columns(revision, &settings).selected;
+        if !both {
+            let columns: BTreeSet<_> = fields.iter().cloned().collect();
+            if full.as_ref() == Some(&columns) {
+                text.push_str("\nThe Simplified View has the same columns.\n");
+                continue;
+            }
+            full = Some(columns);
+        }
+        let kinds = table_field_kinds(revision, &settings, &fields)?;
+        text.push_str(&format!(
+            "\n{level} Columns of the {title}\n\nThe {title} (layout \"{}\") has {about}.\n",
+            match layout {
+                TableLayout::Simplified => "simplified",
+                _ => "full",
+            }
+        ));
+        let mentioned = mentioned_columns(&fields, &TableHistory::default(), asked);
+        columns_section(text, revision, &settings, &fields, &kinds, &mentioned);
+    }
+    Ok(())
+}
+
+/// One line on a view that is there already, and its columns if its steps
+/// change them. `dataset` is its own, where a project has several.
+pub(super) fn view_section(
+    text: &mut String,
+    name: &str,
+    dataset: Option<&str>,
+    history: &TableHistory,
+    revision: &Revision,
+) {
+    let applied = &history.edits()[..history.cursor()];
+    let steps: Vec<String> = applied
+        .iter()
+        .filter(|step| !matches!(step, TableEdit::Info { .. }))
+        .map(TableEdit::label)
+        .collect();
+    text.push_str(&format!(
+        "- \"{name}\" ({}{} layout{}){}\n",
+        dataset.map_or(String::new(), |dataset| format!("of {dataset}, ")),
+        match history.layout() {
+            TableLayout::Simplified => "simplified",
+            _ => "full",
+        },
+        if steps.is_empty() {
+            String::new()
+        } else {
+            format!("; steps: {}", steps.join("; "))
+        },
+        match history.info() {
+            "" => String::new(),
+            info => format!(
+                ": {}",
+                info.split_whitespace().collect::<Vec<_>>().join(" ")
+            ),
+        }
+    ));
+    // The columns, when its steps change them from its layout's.
+    let columns = |history: &TableHistory| {
+        history
+            .settings()
+            .ok()
+            .map(|settings| view_columns(revision, &settings).selected)
+    };
+    let start = columns(&TableHistory::new(history.layout()));
+    if let Some(fields) = columns(history).filter(|fields| Some(fields) != start.as_ref()) {
+        text.push_str(&format!(
+            "  Columns: {}\n",
+            fields
+                .iter()
+                .map(|field| format!("`{field}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
 }
 
 /// Read a plan from a reply: a JSON object, alone or with text and code
@@ -492,6 +581,12 @@ pub fn parse_plan(text: &str) -> Result<Plan> {
 /// views that are neither the dataset's nor earlier in the plan.
 /// `dataset_views` are the names of the dataset's views.
 pub fn check_plan(plan: &Plan, dataset_views: &[String]) -> Option<String> {
+    check_against(plan, dataset_views, "dataset")
+}
+
+/// As [`check_plan`], where `existing` are the views of a `whole` dataset or
+/// project.
+pub(super) fn check_against(plan: &Plan, existing: &[String], whole: &str) -> Option<String> {
     let mut problems = Vec::new();
     let mut names = BTreeSet::new();
     for (index, view) in plan.views.iter().enumerate() {
@@ -499,9 +594,9 @@ pub fn check_plan(plan: &Plan, dataset_views: &[String]) -> Option<String> {
         let name = view.name.trim();
         if name.is_empty() {
             problems.push(format!("View {number} has no name."));
-        } else if dataset_views.iter().any(|existing| existing == name) {
+        } else if existing.iter().any(|existing| existing == name) {
             problems.push(format!(
-                "View {number} is named \"{name}\", as a view of the dataset is; give it \
+                "View {number} is named \"{name}\", as a view of the {whole} is; give it \
                  another name."
             ));
         } else if !names.insert(name) {
@@ -519,10 +614,10 @@ pub fn check_plan(plan: &Plan, dataset_views: &[String]) -> Option<String> {
             let earlier = plan.views[..index]
                 .iter()
                 .any(|earlier| earlier.name.trim() == base);
-            if !base.is_empty() && !earlier && !dataset_views.iter().any(|name| name == base) {
+            if !base.is_empty() && !earlier && !existing.iter().any(|name| name == base) {
                 problems.push(format!(
                     "View {number} (\"{name}\") starts from \"{base}\", which is neither a \
-                     view of the dataset nor an earlier view of the plan."
+                     view of the {whole} nor an earlier view of the plan."
                 ));
             }
         }
@@ -551,6 +646,20 @@ pub fn ask_for_plan(
     dataset_views: &[String],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Attempt<Plan>> {
+    let check = |plan: &Plan| check_plan(plan, dataset_views);
+    ask_with(connection, key, parts, &plan_format(), &check, cancelled)
+}
+
+/// As [`ask_for_plan`], for a plan of this format that `check` finds
+/// nothing wrong with.
+pub(super) fn ask_with(
+    connection: &super::connection::Connection,
+    key: Option<&str>,
+    parts: PromptParts,
+    format: &serde_json::Value,
+    check: &dyn Fn(&Plan) -> Option<String>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Attempt<Plan>> {
     use super::connection::{converse, Message, Role};
     let messages = vec![
         Message {
@@ -566,10 +675,10 @@ pub fn ask_for_plan(
         connection,
         key,
         messages,
-        &plan_format(),
+        format,
         |text| match parse_plan(text) {
             Err(error) => (Some(format!("{error:#}")), None),
-            Ok(plan) => (check_plan(&plan, dataset_views), Some(plan)),
+            Ok(plan) => (check(&plan), Some(plan)),
         },
         correction,
         cancelled,
@@ -580,6 +689,8 @@ pub fn ask_for_plan(
 #[derive(Clone, Debug)]
 pub struct MadeView {
     pub name: String,
+    /// The dataset it is of, in a project's plan.
+    pub dataset: Option<String>,
     /// The view it started from, its info text and the steps that fit.
     pub history: TableHistory,
     /// One line on the view, such as "Daily: Applied all 3 steps (12.0 s)."
@@ -611,8 +722,43 @@ pub fn make_views(
     style: super::PromptStyle,
     links: &AssistantLinks,
     cancelled: &dyn Fn() -> bool,
+    made: impl FnMut(MadeView),
+) -> Result<()> {
+    let sources = Sources {
+        whole: "dataset",
+        existing: &|name| Some((None, dataset_view(name)?)),
+        place: &|_| Some((revision, links)),
+    };
+    let asked = Some((connection, key));
+    make_from(asked, plan, &sources, style, cancelled, made)
+}
+
+/// A view, and its dataset in a project.
+type Existing = (Option<String>, TableHistory);
+/// A dataset's data, and the links that its views can use.
+type Place<'a> = (&'a Revision, &'a AssistantLinks);
+
+/// Where the views of a plan start from.
+pub(super) struct Sources<'a> {
+    /// What the plan is of: a dataset or a project.
+    pub(super) whole: &'a str,
+    /// A view that is there already, and its dataset in a project.
+    pub(super) existing: &'a dyn Fn(&str) -> Option<Existing>,
+    /// The data of a dataset, and the links that its views can use.
+    pub(super) place: &'a dyn Fn(Option<&str>) -> Option<Place<'a>>,
+}
+
+/// See [`make_views`]. `asked` is the model with its key; without one, each
+/// view is only started.
+pub(super) fn make_from(
+    asked: Option<(&super::connection::Connection, Option<&str>)>,
+    plan: &Plan,
+    sources: &Sources<'_>,
+    style: super::PromptStyle,
+    cancelled: &dyn Fn() -> bool,
     mut made: impl FnMut(MadeView),
 ) -> Result<()> {
+    let whole = sources.whole;
     let mut views: Vec<MadeView> = Vec::new();
     for view in &plan.views {
         anyhow::ensure!(!cancelled(), "Making the views was cancelled");
@@ -622,31 +768,47 @@ pub fn make_views(
             .as_deref()
             .map(str::trim)
             .filter(|base| !base.is_empty());
+        let own = view.dataset.as_deref().map(str::trim);
+        let own = own.filter(|own| !own.is_empty()).map(str::to_owned);
         let start = match base {
-            None => Some(TableHistory::new(
-                view.layout.map_or(TableLayout::Full, Into::into),
-            )),
+            None => {
+                let layout = view.layout.map_or(TableLayout::Full, Into::into);
+                Ok((own, TableHistory::new(layout)))
+            }
             Some(base) => views
                 .iter()
                 .find(|made| made.name == base)
-                .map(|made| made.history.clone())
-                .or_else(|| dataset_view(base)),
+                .map(|made| (made.dataset.clone(), made.history.clone()))
+                .or_else(|| (sources.existing)(base))
+                .ok_or_else(|| {
+                    format!(
+                        "It starts from view “{base}”, which is not a view of the {whole} or \
+                         an earlier view of the plan."
+                    )
+                }),
         };
-        let Some(mut history) = start else {
-            let base = base.unwrap_or_default();
-            made(MadeView {
-                name: name.clone(),
-                history: TableHistory::new(TableLayout::Full),
-                summary: format!(
-                    "{name}: not made. It starts from view “{base}”, which is not a view \
-                     of the dataset or an earlier view of the plan."
-                ),
-                made: false,
-                complete: false,
-                request: view.request.trim().to_owned(),
-                seconds: 0.0,
-            });
-            continue;
+        let start = start.and_then(|(dataset, history)| {
+            let place = (sources.place)(dataset.as_deref()).ok_or_else(|| match &dataset {
+                Some(dataset) => format!("The {whole} has no dataset “{dataset}” to read."),
+                None => "The plan does not say of which dataset it is.".into(),
+            })?;
+            Ok((dataset, history, place))
+        });
+        let (dataset, mut history, (revision, links)) = match start {
+            Ok(start) => start,
+            Err(problem) => {
+                made(MadeView {
+                    name: name.clone(),
+                    dataset: None,
+                    history: TableHistory::new(TableLayout::Full),
+                    summary: format!("{name}: not made. {problem}"),
+                    made: false,
+                    complete: false,
+                    request: view.request.trim().to_owned(),
+                    seconds: 0.0,
+                });
+                continue;
+            }
         };
         history.break_history();
         let info = view.info.trim();
@@ -654,6 +816,21 @@ pub fn make_views(
             history.push(TableEdit::Info { text: info.into() })?;
         }
         let request = view.request.trim();
+        let Some((connection, key)) = asked else {
+            let view = MadeView {
+                summary: format!("{name}: started with its info text."),
+                name,
+                dataset,
+                history,
+                made: true,
+                complete: false,
+                request: request.to_owned(),
+                seconds: 0.0,
+            };
+            made(view.clone());
+            views.push(view);
+            continue;
+        };
         let asked = super::connection::ask_for_steps(
             connection, key, revision, &history, request, style, links, cancelled,
         );
@@ -708,6 +885,7 @@ pub fn make_views(
         };
         let view = MadeView {
             name,
+            dataset,
             history,
             summary,
             made: true,
@@ -728,6 +906,7 @@ mod tests {
     fn planned(name: &str, start_from: Option<&str>) -> PlannedView {
         PlannedView {
             name: name.into(),
+            dataset: None,
             layout: Some(PlanLayout::Simplified),
             start_from: start_from.map(Into::into),
             info: format!("What {name} shows."),
@@ -809,6 +988,7 @@ mod tests {
             views: vec![
                 PlannedView {
                     name: " Daily ".into(),
+                    dataset: None,
                     layout: Some(PlanLayout::Full),
                     start_from: Some(" ".into()),
                     info: " Daily means. ".into(),

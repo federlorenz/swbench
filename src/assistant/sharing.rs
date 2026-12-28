@@ -92,6 +92,23 @@ struct RemoveSharedFilter {
     number: usize,
 }
 
+const ABOUT: &str = "\n# Shared filters\n\n\
+     A shared filter is on one of the project's datasets, and also leaves out the rows of the \
+     datasets linked to it that belong to none of the rows kept. It is for all their views, \
+     before a view's own steps.\n";
+
+/// The part of a prompt on the filters in use; empty if there are none.
+pub(super) fn in_use(filters: &[(String, OwnedFilter)]) -> String {
+    let mut text = String::new();
+    for (index, (dataset, filter)) in filters.iter().enumerate() {
+        if index == 0 {
+            text.push_str(&format!("{ABOUT}In use now:\n"));
+        }
+        text.push_str(&format!("{}. {dataset}: {}\n", index + 1, filter.label()));
+    }
+    text
+}
+
 /// The shared filters, with the columns that others could be on.
 #[derive(Clone, Debug)]
 pub(super) struct Sharing {
@@ -152,19 +169,10 @@ impl Sharing {
         if !self.proposes && (offer.filters.is_empty() || !offer.on) {
             return String::new();
         }
-        let mut text = String::from(
-            "\n# Shared filters\n\n\
-             A shared filter is on one of the project's datasets, and also leaves out the rows \
-             of the datasets linked to it that belong to none of the rows kept. It is for all \
-             their views, before a view's own steps.\n",
-        );
+        let mut text = in_use(&offer.filters);
         if offer.filters.is_empty() {
-            text.push_str("None are in use.\n");
+            text = format!("{ABOUT}None are in use.\n");
         } else {
-            text.push_str("In use now:\n");
-            for (index, (dataset, filter)) in offer.filters.iter().enumerate() {
-                text.push_str(&format!("{}. {dataset}: {}\n", index + 1, filter.label()));
-            }
             text.push_str(&match offer.here {
                 Here::Unknown => String::new(),
                 Here::Apart => "They are not for this view's dataset, which isn't linked to \

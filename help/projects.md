@@ -162,6 +162,8 @@ A table or plot that puts several datasets together can belong to the project ra
 2. Open **Link dataset**, choose a link under **Project's links** and tick the columns to bring in. Then filter, aggregate or plot as in any view.
 3. Right-click the tab and choose **Save in project**. A tab you made earlier can be saved in the project the same way.
 
+An assistant can plan several at once: press **Plan views…** beside **New view of…**, and see **Asking an assistant for steps**.
+
 On the project's screen, **Open** shows a view again, opening its dataset if needed, **Save** keeps steps you added since, and **Rename…** renames its tab too.
 
 - The project keeps the view's steps, not its rows: the view is made again from the datasets each time.

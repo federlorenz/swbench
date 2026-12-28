@@ -31,6 +31,7 @@ pub mod connection;
 pub mod eval;
 pub mod links;
 pub mod plan_eval;
+pub mod project_plan;
 pub mod sharing;
 
 /// What an assistant replies with: the steps to add to the view, in order,
@@ -500,6 +501,12 @@ pub fn context(
 }
 
 pub(crate) fn dataset_section(text: &mut String, revision: &Revision) {
+    text.push_str("# Dataset\n\n");
+    dataset_facts(text, revision);
+}
+
+/// How many sources and readings a dataset has, and from when.
+fn dataset_facts(text: &mut String, revision: &Revision) {
     let mut schemas = BTreeMap::<String, usize>::new();
     for source in &revision.sources {
         *schemas
@@ -511,7 +518,6 @@ pub(crate) fn dataset_section(text: &mut String, revision: &Revision) {
         .map(|(schema, count)| format!("{schema} ({count})"))
         .collect::<Vec<_>>()
         .join(", ");
-    text.push_str("# Dataset\n\n");
     text.push_str(&format!(
         "{} sources, by schema: {schemas}.\n",
         revision.sources.len()
