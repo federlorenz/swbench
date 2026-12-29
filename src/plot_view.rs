@@ -24,10 +24,14 @@ pub enum PlotType {
     /// Readings at their longitude (X) and latitude (Y), at true map
     /// proportions: as points, as each source's track, or as a grid.
     Map,
+    /// Estimates with their own intervals, one table row each, such as each
+    /// arm's mean and 95% confidence interval or a model's coefficients: a
+    /// forest plot. `y` holds the estimate, `low` and `high` the ends.
+    Estimates,
 }
 
 impl PlotType {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Line,
         Self::Box,
         Self::Scatter,
@@ -37,6 +41,7 @@ impl PlotType {
         Self::Paired,
         Self::Events,
         Self::Map,
+        Self::Estimates,
     ];
 
     pub fn label(self) -> &'static str {
@@ -50,6 +55,7 @@ impl PlotType {
             Self::Paired => "Paired",
             Self::Events => "Events",
             Self::Map => "Map",
+            Self::Estimates => "Estimates",
         }
     }
 
@@ -60,7 +66,7 @@ impl PlotType {
             Self::Scatter | Self::Map => numerical(kind),
             Self::Box | Self::Bar => kind == FieldKind::Text,
             Self::Histogram => false,
-            Self::Heatmap | Self::Paired => heatmap_axis(kind),
+            Self::Heatmap | Self::Paired | Self::Estimates => heatmap_axis(kind),
             // Events are found along time.
             Self::Events => kind == FieldKind::Timestamp,
         }
@@ -72,17 +78,27 @@ impl PlotType {
         matches!(self, Self::Box | Self::Bar | Self::Histogram)
     }
 
+    /// Whether the plot's marks stand on categories that can be hidden and
+    /// put in an order: box, bar and estimates plots.
+    pub fn lists_categories(self) -> bool {
+        matches!(self, Self::Box | Self::Bar | Self::Estimates)
+    }
+
     /// Whether X takes categories, which show in full without limits.
     pub fn categorical_x(self) -> bool {
-        matches!(self, Self::Box | Self::Bar | Self::Heatmap | Self::Paired)
+        matches!(
+            self,
+            Self::Box | Self::Bar | Self::Heatmap | Self::Paired | Self::Estimates
+        )
     }
 
     /// Box and bar plots take any number of category columns, with one box
     /// or bar per combination of their values; they may be left out to draw
-    /// one box or bar per Y column. Histograms take none.
+    /// one box or bar per Y column. An estimates plot names its rows by one
+    /// or more. Histograms take none.
     pub fn x_columns(self) -> std::ops::RangeInclusive<usize> {
         match self {
-            Self::Line | Self::Scatter => 1..=usize::MAX,
+            Self::Line | Self::Scatter | Self::Estimates => 1..=usize::MAX,
             Self::Box | Self::Bar => 0..=usize::MAX,
             Self::Heatmap | Self::Paired | Self::Events | Self::Map => 1..=1,
             Self::Histogram => 0..=0,
@@ -123,6 +139,11 @@ macro_rules! choice {
             }
         }
     };
+}
+
+choice! {
+    /// The line where an estimate would mean no effect or difference.
+    NoEffect { None => "None", Zero => "At 0 (differences)", One => "At 1 (ratios)" }
 }
 
 choice! {
@@ -377,6 +398,10 @@ fn is_default_choice<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 fn is_bins(view: &HistogramView) -> bool {
     *view == HistogramView::Bins
 }
@@ -417,6 +442,8 @@ pub struct PlotComponents {
     /// at values turn with it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub horizontal: bool,
+    /// The order of a bar plot's categories, or an estimates plot's rows,
+    /// whose own order is the table's.
     #[serde(skip_serializing_if = "is_default_choice")]
     pub bar_order: BarOrder,
     /// A paired plot's summary line across its pairs.
@@ -440,6 +467,20 @@ pub struct PlotComponents {
     /// Write how many values each box or bar is of, under its category.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub show_counts: bool,
+    /// Put an estimates plot's rows along X, with values up Y, rather than
+    /// down the plot.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub upright_estimates: bool,
+    /// Draw a dashed line where an estimate would mean no effect.
+    #[serde(skip_serializing_if = "is_default_choice")]
+    pub no_effect: NoEffect,
+    /// Write each estimate and its interval beside its row, such as
+    /// `1.23 (0.98, 1.54)`.
+    #[serde(skip_serializing_if = "is_true")]
+    pub write_estimates: bool,
+    /// Decimals of the written estimates; None to suit their intervals.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimate_decimals: Option<u32>,
     /// Shaded band around each line.
     pub band: ErrorBand,
     /// Band opacity, in percent.
@@ -521,6 +562,10 @@ impl Default for PlotComponents {
             violin: false,
             show_points: false,
             show_counts: false,
+            upright_estimates: false,
+            no_effect: NoEffect::default(),
+            write_estimates: true,
+            estimate_decimals: None,
             band: ErrorBand::default(),
             band_opacity: 20,
             hide_isolated: false,
@@ -550,6 +595,7 @@ impl PlotComponents {
     pub const MARKER_SIZE: std::ops::RangeInclusive<u32> = 1..=20;
     pub const OPACITY: std::ops::RangeInclusive<u32> = 5..=100;
     pub const BINS: std::ops::RangeInclusive<u32> = 1..=500;
+    pub const DECIMALS: std::ops::RangeInclusive<u32> = 0..=6;
 
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
@@ -567,6 +613,11 @@ impl PlotComponents {
         anyhow::ensure!(
             Self::OPACITY.contains(&self.band_opacity),
             "Band opacity must be between 5 and 100 percent"
+        );
+        anyhow::ensure!(
+            self.estimate_decimals
+                .is_none_or(|decimals| Self::DECIMALS.contains(&decimals)),
+            "Estimates are written with 0 to 6 decimals"
         );
         self.color_limits()?;
         self.cell_below()?;
@@ -664,7 +715,11 @@ impl PlotComponents {
                 self.map_marks == MapMarks::Grid && self.cell_statistic == BarStatistic::GeoMean
             }
             PlotType::Events => self.events.summary == PairSummary::GeoMean,
-            PlotType::Line | PlotType::Box | PlotType::Scatter | PlotType::Histogram => false,
+            PlotType::Line
+            | PlotType::Box
+            | PlotType::Scatter
+            | PlotType::Histogram
+            | PlotType::Estimates => false,
         }
     }
 
@@ -673,9 +728,24 @@ impl PlotComponents {
         self.stacked_bars && self.bar_style == BarStyle::Bars
     }
 
-    /// Whether a plot type lies on its side: bar plots set horizontal.
+    /// Whether a plot type lies on its side: bar plots set horizontal, and
+    /// estimates unless set upright.
     pub fn lies_horizontal(&self, plot_type: PlotType) -> bool {
-        plot_type == PlotType::Bar && self.horizontal
+        match plot_type {
+            PlotType::Bar => self.horizontal,
+            PlotType::Estimates => !self.upright_estimates,
+            _ => false,
+        }
+    }
+
+    /// Whether a plot type draws a point with its interval in each category:
+    /// bar plots set to points, and estimates.
+    pub fn draws_estimates(&self, plot_type: PlotType) -> bool {
+        match plot_type {
+            PlotType::Bar => self.bar_style == BarStyle::Points,
+            PlotType::Estimates => true,
+            _ => false,
+        }
     }
 }
 
@@ -755,12 +825,14 @@ impl Default for PlotLegend {
 pub struct PlotGeneral {
     pub plot_type: PlotType,
     /// The X axis: time or a number for line, scatter and events plots; the
-    /// category columns of box and bar plots; a heatmap's columns; a paired
+    /// category columns of box and bar plots; the columns that name an
+    /// estimates plot's rows, which stand down its side; a heatmap's columns; a paired
     /// plot's conditions; a map's longitude. Histograms leave it unused.
     #[serde(default, deserialize_with = "axis_columns")]
     pub x: Vec<String>,
     /// The numeric columns plotted: each gets its own line, box, bar or
-    /// histogram. A heatmap's coloured values; a map's latitude.
+    /// histogram. A heatmap's coloured values; a map's latitude; an
+    /// estimates plot's one column of estimates.
     #[serde(default, deserialize_with = "axis_columns")]
     pub y: Vec<String>,
     /// A heatmap's row column (its Y axis), or a paired plot's pairs (one
@@ -787,6 +859,21 @@ pub struct PlotGeneral {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub unit: Vec<String>,
+    /// The columns of an estimates plot's interval ends, such as
+    /// `pm_ci95_low` and `pm_ci95_high`. Both, or neither for points alone.
+    #[serde(
+        default,
+        deserialize_with = "axis_columns",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub low: Vec<String>,
+    /// See `low`.
+    #[serde(
+        default,
+        deserialize_with = "axis_columns",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub high: Vec<String>,
     /// A map's colour column: its values colour points, tracks and grid
     /// cells. Empty to colour by group.
     #[serde(
@@ -806,6 +893,85 @@ impl PlotGeneral {
             .then(|| self.unit.first())
             .flatten()
     }
+
+    /// An estimates plot's columns of interval ends, low then high.
+    pub fn interval(&self) -> impl Iterator<Item = &String> {
+        let estimates = self.plot_type == PlotType::Estimates;
+        self.low.iter().chain(&self.high).filter(move |_| estimates)
+    }
+}
+
+/// The usual names R's and Python's tables give the low and high ends of an
+/// interval, in lower case.
+const INTERVAL_NAMES: [(&str, &str); 15] = [
+    ("ci_low", "ci_high"),
+    ("ci_lower", "ci_upper"),
+    ("ci.lower", "ci.upper"),
+    ("ci.lb", "ci.ub"),
+    ("conf.low", "conf.high"),
+    ("conf_low", "conf_high"),
+    ("lower.cl", "upper.cl"),
+    ("asymp.lcl", "asymp.ucl"),
+    ("lower_ci", "upper_ci"),
+    ("lci", "uci"),
+    ("lcl", "ucl"),
+    ("2.5 %", "97.5 %"),
+    ("[0.025", "0.975]"),
+    ("lower", "upper"),
+    ("low", "high"),
+];
+
+/// The columns that hold the ends of `estimate`'s interval, by their names:
+/// those Aggregate makes beside a mean or geometric mean, or a pair such as
+/// `conf.low` and `conf.high`, alone or beginning as the estimate does.
+pub fn interval_of(estimate: &str, columns: &[String]) -> Option<(String, String)> {
+    let estimate = estimate.to_lowercase();
+    let lower: Vec<String> = columns.iter().map(|name| name.to_lowercase()).collect();
+    let own = |low: usize, high: usize| Some((columns[low].clone(), columns[high].clone()));
+    // Aggregate's, which say their level: `pm_ci95_low` is of `pm_mean`, and
+    // `pm_geoci95_low` of `pm_geomean`.
+    for (statistic, interval) in [("_geomean", "_geoci"), ("_mean", "_ci")] {
+        let Some(field) = estimate.strip_suffix(statistic) else {
+            continue;
+        };
+        let start = format!("{field}{interval}");
+        for (low, name) in lower.iter().enumerate() {
+            let level = name
+                .strip_prefix(start.as_str())
+                .and_then(|rest| rest.strip_suffix("_low"))
+                .filter(|level| level.parse::<f64>().is_ok());
+            let high = level.and_then(|level| {
+                let high = format!("{start}{level}_high");
+                lower.iter().position(|other| *other == high)
+            });
+            if let Some(high) = high {
+                return own(low, high);
+            }
+        }
+    }
+    let mut best: Option<(usize, usize, usize)> = None;
+    for (low_name, high_name) in INTERVAL_NAMES {
+        for (low, name) in lower.iter().enumerate() {
+            let Some(before) = name.strip_suffix(low_name) else {
+                continue;
+            };
+            let Some(high) = lower
+                .iter()
+                .position(|other| other.strip_suffix(high_name) == Some(before))
+            else {
+                continue;
+            };
+            // What comes before must be a part of its own, so that "flow" is
+            // not the low end of anything, and the estimate's beginning.
+            let stem = before.trim_end_matches(|letter: char| !letter.is_alphanumeric());
+            let whole = before.is_empty() || stem.len() < before.len();
+            let longer = best.is_none_or(|(length, _, _)| before.len() > length);
+            if whole && longer && estimate.starts_with(stem) {
+                best = Some((before.len(), low, high));
+            }
+        }
+    }
+    best.and_then(|(_, low, high)| own(low, high))
 }
 
 fn axis_columns<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
@@ -1044,6 +1210,7 @@ impl PlotAxes {
             | PlotType::Heatmap
             | PlotType::Paired
             | PlotType::Events
+            | PlotType::Estimates
             // Maps keep degrees on both axes.
             | PlotType::Map => false,
         }
@@ -1064,9 +1231,11 @@ impl PlotAxes {
             PlotType::Line => time_x,
             // Events run over minutes from their start.
             PlotType::Scatter | PlotType::Histogram | PlotType::Events | PlotType::Map => false,
-            PlotType::Box | PlotType::Bar | PlotType::Heatmap | PlotType::Paired => {
-                return Ok((None, None))
-            }
+            PlotType::Box
+            | PlotType::Bar
+            | PlotType::Heatmap
+            | PlotType::Paired
+            | PlotType::Estimates => return Ok((None, None)),
         };
         let log = self.x_log && Self::x_log_applies(plot_type, time_x);
         Self::logged("X", Self::limits("X", &self.x_min, &self.x_max, time)?, log)
@@ -1189,9 +1358,11 @@ impl ReferenceLine {
         let (axis, time) = match self.axis {
             ReferenceAxis::Y => ("Y", false),
             ReferenceAxis::X => match plot_type {
-                PlotType::Box | PlotType::Bar | PlotType::Heatmap | PlotType::Paired => {
-                    return Ok(None)
-                }
+                PlotType::Box
+                | PlotType::Bar
+                | PlotType::Heatmap
+                | PlotType::Paired
+                | PlotType::Estimates => return Ok(None),
                 PlotType::Line => ("X", time_x),
                 PlotType::Scatter | PlotType::Histogram | PlotType::Events | PlotType::Map => {
                     ("X", false)
@@ -1222,6 +1393,25 @@ pub struct PlotReferences {
 }
 
 impl PlotReferences {
+    /// These lines, with the one where an estimate would mean no effect in
+    /// front where the plot shows it.
+    pub fn with_no_effect(&self, plot_type: PlotType, no_effect: NoEffect) -> Self {
+        let value = match no_effect {
+            _ if plot_type != PlotType::Estimates => None,
+            NoEffect::None => None,
+            NoEffect::Zero => Some("0"),
+            NoEffect::One => Some("1"),
+        };
+        let line = value.map(|value| ReferenceLine {
+            value: value.to_owned(),
+            color: [128, 128, 128],
+            ..ReferenceLine::default()
+        });
+        Self {
+            lines: line.into_iter().chain(self.lines.iter().cloned()).collect(),
+        }
+    }
+
     /// Each line's position, for a plot type. Vertical lines are checked
     /// when drawn, as X limits are, because their values depend on the X
     /// axis.
@@ -1589,6 +1779,84 @@ impl PlotEdit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interval_columns_are_found_by_name() {
+        let find = |estimate: &str, columns: &[&str]| {
+            let columns: Vec<String> = columns.iter().map(|name| name.to_string()).collect();
+            interval_of(estimate, &columns)
+        };
+        let pair = |low: &str, high: &str| Some((low.to_owned(), high.to_owned()));
+        // Aggregate's own, each beside the mean it is of, and no other.
+        let made = [
+            "pm_mean",
+            "pm_median",
+            "pm_ci95_low",
+            "pm_ci95_high",
+            "pm_geomean",
+            "pm_geoci95_low",
+            "pm_geoci95_high",
+            "co_mean",
+        ];
+        assert_eq!(find("pm_mean", &made), pair("pm_ci95_low", "pm_ci95_high"));
+        assert_eq!(
+            find("pm_geomean", &made),
+            pair("pm_geoci95_low", "pm_geoci95_high")
+        );
+        assert_eq!(find("pm_median", &made), None);
+        assert_eq!(find("co_mean", &made), None);
+        assert_eq!(
+            find("co_mean", &["co_ci90_low", "co_ci90_high"]),
+            pair("co_ci90_low", "co_ci90_high")
+        );
+        // R's broom, emmeans and metafor, and Python's statsmodels.
+        for (low, high) in [
+            ("conf.low", "conf.high"),
+            ("lower.CL", "upper.CL"),
+            ("ci.lb", "ci.ub"),
+            ("2.5 %", "97.5 %"),
+            ("[0.025", "0.975]"),
+        ] {
+            assert_eq!(find("estimate", &["estimate", high, low]), pair(low, high));
+            // As a dataset names them, after their table.
+            let own = [low, high].map(|name| format!("model_{name}"));
+            assert_eq!(
+                find("model_estimate", &[&own[0], &own[1]]),
+                pair(&own[0], &own[1])
+            );
+            assert_eq!(find("other_estimate", &[&own[0], &own[1]]), None);
+        }
+        // The estimate's own rather than a general pair; whole words only.
+        let several = ["low", "high", "or_low", "or_high", "flow", "fhigh"];
+        assert_eq!(find("or", &several), pair("or_low", "or_high"));
+        assert_eq!(find("rr", &several), pair("low", "high"));
+        assert_eq!(find("f", &["flow", "fhigh"]), None);
+        assert_eq!(find("estimate", &["conf.low"]), None);
+    }
+
+    #[test]
+    fn an_estimates_plot_saves_only_what_it_sets() {
+        // Views saved before estimates plots are written as they were.
+        let components = serde_json::to_value(PlotComponents::default()).unwrap();
+        let general = serde_json::to_value(PlotGeneral::default()).unwrap();
+        for name in [
+            "upright_estimates",
+            "no_effect",
+            "write_estimates",
+            "estimate_decimals",
+        ] {
+            assert!(components.get(name).is_none(), "{name}");
+        }
+        assert!(general.get("low").is_none() && general.get("high").is_none());
+        let set = PlotComponents {
+            write_estimates: false,
+            no_effect: NoEffect::One,
+            ..PlotComponents::default()
+        };
+        let read: PlotComponents =
+            serde_json::from_value(serde_json::to_value(&set).unwrap()).unwrap();
+        assert_eq!(read, set);
+    }
 
     #[test]
     fn panels_fill_the_designed_order_with_blanks() -> anyhow::Result<()> {

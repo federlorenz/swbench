@@ -1,6 +1,7 @@
 //! Statistics and tick positions for box, bar, histogram and scatter plots,
 //! following Matplotlib's defaults where it has them.
 use crate::{
+    line_plot::Estimate,
     plot_view::{BarStatistic, ErrorBars, HistogramScale, ShownStatistic},
     query::student_t,
 };
@@ -89,6 +90,51 @@ impl BoxStats {
             .collect();
         self.log_shape = density_shape(&logged);
         self
+    }
+}
+
+/// How many decimals to write estimates with: enough for two figures of
+/// their typical interval's half-width, as its precision deserves, or
+/// without intervals for three figures of the largest estimate.
+pub fn estimate_decimals<'a>(estimates: impl Iterator<Item = &'a Estimate>) -> usize {
+    let mut largest = 0.0f64;
+    let mut widths: Vec<f64> = Vec::new();
+    for estimate in estimates {
+        largest = largest.max(estimate.value.abs());
+        let width = estimate
+            .interval
+            .map_or(0.0, |(low, high)| (high - low) / 2.0);
+        if width > 0.0 {
+            widths.push(width);
+        }
+    }
+    widths.sort_by(f64::total_cmp);
+    let (size, figures) = match widths.get(widths.len() / 2) {
+        Some(&width) => (width, 2),
+        None if largest > 0.0 => (largest, 3),
+        None => return 0,
+    };
+    (figures - 1 - size.log10().floor() as i32).clamp(0, 6) as usize
+}
+
+/// An estimate and its interval in words, such as `1.23 (0.98, 1.54)`.
+pub fn write_estimate(estimate: &Estimate, decimals: usize) -> String {
+    let number = |value: f64| {
+        let text = format!("{value:.decimals$}");
+        // Rounded to nothing, it has no sign.
+        match text.trim_start_matches(['-', '0', '.']).is_empty() {
+            true => text.trim_start_matches('-').to_owned(),
+            false => text,
+        }
+    };
+    match estimate.interval {
+        Some((low, high)) => format!(
+            "{} ({}, {})",
+            number(estimate.value),
+            number(low),
+            number(high)
+        ),
+        None => number(estimate.value),
     }
 }
 
@@ -553,6 +599,33 @@ mod tests {
         };
         assert!((bar_value(&zero, left_out).unwrap() - 10.0).abs() < 1e-12);
         assert_eq!(bar_value(&[0.0, -1.0], left_out), None);
+    }
+
+    #[test]
+    fn estimates_are_written_with_the_decimals_they_deserve() {
+        let of = |value: f64, interval| Estimate {
+            category: crate::dataset::Value::Missing,
+            value,
+            interval,
+            row: 0,
+        };
+        let decimals = |rows: &[Estimate]| estimate_decimals(rows.iter());
+        // Ratios, concentrations and small coefficients.
+        assert_eq!(
+            decimals(&[of(1.2, Some((0.9, 1.5))), of(0.4, Some((0.2, 0.7)))]),
+            2
+        );
+        assert_eq!(decimals(&[of(84.0, Some((60.0, 108.0)))]), 0);
+        assert_eq!(decimals(&[of(0.012, Some((0.009, 0.015)))]), 4);
+        // Without intervals, by the estimates themselves.
+        assert_eq!(decimals(&[of(12.3, None), of(0.5, None)]), 1);
+        assert_eq!(decimals(&[of(0.0, None)]), 0);
+        assert_eq!(
+            write_estimate(&of(1.2345, Some((-0.001, 2.0))), 2),
+            "1.23 (0.00, 2.00)"
+        );
+        assert_eq!(write_estimate(&of(-0.3, None), 1), "-0.3");
+        assert_eq!(write_estimate(&of(-0.3, None), 0), "0");
     }
 
     #[test]

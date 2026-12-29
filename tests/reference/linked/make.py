@@ -526,7 +526,7 @@ PLOTS = []
 
 def plot(name, marks, plot_type, x, y, group=(), before=(), **settings):
     general = {"plot_type": plot_type, "x": [x] if x else [], "y": [y]}
-    general |= {key: settings.pop(key) for key in ("rows", "marker", "unit", "color") if key in settings}
+    general |= {key: settings.pop(key) for key in ("rows", "marker", "unit", "low", "high", "color") if key in settings}
     steps = [
         *before,
         {"operation": "plot", "edit": {"section": "general", "settings": general}},
@@ -800,11 +800,42 @@ def units():
          unit=["elapsed"], bins=20)
 
 
+def estimates():
+    """Aggregate's means and intervals as an estimates plot draws them, with
+    the numbers written beside each row."""
+    aggregate = {"operation": "aggregate", "specification": {
+        "group_by": ["home", "place"], "values": ["m_pm"], "time": None,
+        "statistics": ["mean", "ci_low", "ci_high", "geomean", "geoci_low", "geoci_high"], "time_basis": "source_local"}}
+    homes = sorted({row["home"] for row in READING})
+    for name, centre, ends, order in (("estimates_mean", "mean", "ci95", None), ("estimates_geomean", "geo_mean", "geoci95", "rising")):
+        found = {}
+        for home in homes:
+            for place in PLACES:
+                values = [row["m_pm"] for row in READING if row["home"] == home and row["place"] == place and not blank(row["m_pm"])]
+                if values:
+                    found[home, place] = around(values, centre, "ci")
+        drawn = list(homes)
+        if order:
+            drawn.sort(key=lambda home: np.mean([value for (of, _), (value, _) in found.items() if of == home]))
+            assert drawn != homes
+        widths = sorted((ends[1] - ends[0]) / 2 for _, ends in found.values())
+        decimals = max(0, 1 - math.floor(math.log10(widths[len(widths) // 2])))
+        series = []
+        for place in PLACES:
+            rows = [(i, *found[home, place]) for i, home in enumerate(drawn) if (home, place) in found]
+            series.append([[i, value, [value - low, high - value], f"{value:.{decimals}f} ({low:.{decimals}f}, {high:.{decimals}f})"]
+                           for i, value, (low, high) in rows])
+        column = f"m_pm_{centre.replace('_', '')}"
+        plot(name, series, "estimates", "home", column, ["place"], [aggregate], low=[f"m_pm_{ends}_low"], high=[f"m_pm_{ends}_high"],
+             **({"bar_order": order} if order else {}))
+
+
 lines()
 bars()
 pairs()
 events()
 maps()
 units()
+estimates()
 (HERE / "plots.json").write_text(json.dumps(PLOTS) + "\n", newline="\n")
 print(len(CASES), "tables,", sum(case["stops"] for case in CASES), "of them refused, and", len(PLOTS), "plots")

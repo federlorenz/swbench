@@ -216,7 +216,7 @@ pub fn automatic_columns(
 /// its X, and each Y column with its unit.
 pub fn part_axes(part: &PreparedPart, title: &str) -> PartAxes {
     let general = &part.settings.general;
-    let x = if general.plot_type == PlotType::Bar {
+    let x = if matches!(general.plot_type, PlotType::Bar | PlotType::Estimates) {
         PartX::Categories(general.x.first().cloned().unwrap_or_default())
     } else if general.plot_type == PlotType::Events {
         // Events run over the minutes from their start, not over time.
@@ -329,7 +329,7 @@ fn legend_key(settings: &PlotSettings) -> LegendKey {
     match settings.general.plot_type {
         PlotType::Line | PlotType::Paired | PlotType::Events => LegendKey::Line,
         PlotType::Histogram if settings.components.histogram_view.is_curve() => LegendKey::Line,
-        PlotType::Scatter => LegendKey::Marker,
+        PlotType::Scatter | PlotType::Estimates => LegendKey::Marker,
         PlotType::Map if settings.components.map_marks == MapMarks::Tracks => LegendKey::Line,
         PlotType::Map => LegendKey::Marker,
         _ => LegendKey::Patch,

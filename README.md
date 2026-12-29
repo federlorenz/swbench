@@ -39,7 +39,7 @@ Point it at a folder of logfiles from your loggers, or sign in to your ODK serve
 
 **Plot and map**
 
-- **Line, scatter, box, bar, histogram, heatmap, paired and event plots**, with grouping, panels, reference lines and fully styleable text, colours and markers. Scatter plots fit lines and report bias, MAE and RMSE, with a Bland–Altman view; box plots can be violins; boxes and bars can show their values, their group sizes, and one value per household rather than every reading; histograms can be exceedance curves or cumulative distributions.
+- **Line, scatter, box, bar, histogram, heatmap, paired and event plots**, with grouping, panels, reference lines and fully styleable text, colours and markers. Scatter plots fit lines and report bias, MAE and RMSE, with a Bland–Altman view; estimates with their intervals, from the app or from R or Python, draw as a forest plot; box plots can be violins; boxes and bars can show their values, their group sizes, and one value per household rather than every reading; histograms can be exceedance curves or cumulative distributions.
 - **Maps** of readings at their positions, as points, tracks or a grid of cells, coloured by a measurement, at true proportions with a scale bar, with **GeoJSON overlays** and a **background image**: a georeferenced image of your own, or a street map fetched from OpenStreetMap or your own tile server.
 - **Combined figures** that put several plots in a grid or on one set of axes, and **style presets** that give plots and figures the same look.
 

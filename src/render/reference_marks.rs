@@ -71,6 +71,13 @@ fn drawn(marks: &Marks, series: &PreparedSeries, name: &str, counts: Option<&[us
             .map(|(bottom, top)| json!([bottom, top]))
             .collect(),
         Marks::Lines => line(series, name),
+        Marks::Bars(bars) if name.starts_with("estimates") => {
+            let mut bars: Vec<_> = bars.iter().collect();
+            bars.sort_by_key(|bar| bar.category);
+            bars.iter()
+                .map(|bar| json!([bar.category, bar.top, bar.error, bar.text]))
+                .collect()
+        }
         Marks::Bars(bars) => bars
             .iter()
             .map(|bar| json!([bar.category, bar.top, bar.error]))

@@ -33,9 +33,9 @@ use crate::{
     plot_style::{unescape, Dash, Marker, Palette, PlotStyle, SeriesStyle},
     plot_view::{
         arrange_panels, typed_title, BarStatistic, HistogramView, LegendPosition, LineStyle,
-        PanelKey, PanelRef, PlotAxes, PlotCanvas, PlotComponents, PlotGeneral, PlotLegend,
-        PlotReferences, PlotType, PlotVisual, Reference, ReferenceAxis, ReferenceLine, ScatterView,
-        ShownStatistic,
+        NoEffect, PanelKey, PanelRef, PlotAxes, PlotCanvas, PlotComponents, PlotGeneral,
+        PlotLegend, PlotReferences, PlotType, PlotVisual, Reference, ReferenceAxis, ReferenceLine,
+        ScatterView, ShownStatistic,
     },
     query::display_view_cell,
     records,
@@ -301,6 +301,7 @@ impl PreparedPlot {
                 }
                 SeriesData::Values(categories) => SeriesData::Values(categories.clone()),
                 SeriesData::Cells(cells) => SeriesData::Cells(cells.clone()),
+                SeriesData::Estimates(rows) => SeriesData::Estimates(rows.clone()),
             };
             let band = |paths: &Vec<crate::line_plot::BandPath>| {
                 paths
@@ -1335,6 +1336,8 @@ struct Bar {
     /// The values the bar is of and where each is drawn across it, from −1
     /// to 1; empty unless they are shown.
     points: Vec<(f64, f64)>,
+    /// An estimate and its interval in words, to write beside its row.
+    text: Option<String>,
 }
 
 #[derive(Clone)]
@@ -1534,7 +1537,7 @@ fn log_points(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
 /// Boxes, bars and histogram bins, worked out from the readings, put on a
 /// log Y scale, as Matplotlib draws them: bars and bins rest below the
 /// axis, and each series' extent spans only what can be shown.
-fn log_marks(marks: &mut [Marks], extents: &mut [Extent]) {
+fn log_marks(marks: &mut [Marks], extents: &mut [Extent], bars_rise: bool) {
     let shown = |values: &mut dyn Iterator<Item = f64>| {
         union(
             values
@@ -1596,7 +1599,9 @@ fn log_marks(marks: &mut [Marks], extents: &mut [Extent]) {
                 });
                 extent.1 = shown(&mut values);
                 // Bars rise from the power of ten below the lowest.
-                extent.1 .0 = extent.1 .0.floor();
+                if bars_rise {
+                    extent.1 .0 = extent.1 .0.floor();
+                }
             }
             Marks::Pairs { lines, summary, .. } => {
                 for point in lines.iter_mut().flatten().chain(summary.iter_mut()) {
@@ -1778,6 +1783,7 @@ fn panel_ranges(
                 | PlotType::Bar
                 | PlotType::Heatmap
                 | PlotType::Paired
+                | PlotType::Estimates
                 // Events span their window.
                 | PlotType::Events => x,
                 PlotType::Scatter | PlotType::Histogram | PlotType::Map => padded(x),
@@ -1856,7 +1862,8 @@ impl PreparedPlot {
         }
         let mut built = geometry(self, components, panels)?;
         if log_y {
-            log_marks(&mut built.marks, &mut built.extents);
+            let bars_rise = self.general.plot_type != PlotType::Estimates;
+            log_marks(&mut built.marks, &mut built.extents, bars_rise);
             built.zero_based = false;
         }
         if components.lies_horizontal(self.general.plot_type) {
@@ -2420,6 +2427,12 @@ fn draw_plot<DB: DrawingBackend>(
     let color_mapped =
         heatmap || (plot.general.plot_type == PlotType::Map && geometry.cell_range.is_some());
     let plot_type = plot.general.plot_type;
+    let references = &references.with_no_effect(plot_type, components.no_effect);
+    anyhow::ensure!(
+        !(value_log && plot_type == PlotType::Estimates && components.no_effect == NoEffect::Zero),
+        "A log axis has no zero. Set the no-effect line to 1 or none under Components, or \
+         untick the log scale under Axes."
+    );
     // Lines at values turn with horizontal bars: they run up the plot.
     let turned;
     let (references, resolve_as) = if horizontal {
@@ -2686,7 +2699,20 @@ fn draw_plot<DB: DrawingBackend>(
     } else {
         0
     };
-    let min_width = y_area + px(90);
+    // The numbers beside an estimates plot's rows take a strip of their own.
+    let numbers = geometry
+        .marks
+        .iter()
+        .flat_map(|marks| match marks {
+            Marks::Bars(bars) => bars.as_slice(),
+            _ => &[],
+        })
+        .filter_map(|bar| bar.text.as_deref());
+    let mut numbers_width = 0;
+    for text in numbers {
+        numbers_width = numbers_width.max(text_size(tick_font, text)?.0 + px(8));
+    }
+    let min_width = y_area + px(90) + numbers_width;
     let min_height = x_area + title_space + px(80);
     let space = LayoutSpace {
         size: chart_size,
@@ -2759,10 +2785,12 @@ fn draw_plot<DB: DrawingBackend>(
                 chart_area = chart_area.margin(top + height + padding, 0, 0, 0);
                 title_row = Some((title, font, width, offset.1 + top));
             }
+            // Written only where every row has the height for its groups'.
+            let numbers_room = std::cell::Cell::new(numbers_width);
             let chart_builder = |x_axis, y_axis, x_area| {
                 ChartBuilder::on(&chart_area)
                     .margin_top(px(18))
-                    .margin_right(px(18) + panel_layout.right_margin)
+                    .margin_right(px(18) + panel_layout.right_margin + numbers_room.get())
                     .margin_left(px(6) + panel_layout.left_margin)
                     .margin_bottom(px(6))
                     .x_label_area_size(x_area)
@@ -2788,6 +2816,24 @@ fn draw_plot<DB: DrawingBackend>(
             )?
             .plotting_area()
             .get_pixel_range();
+            if numbers_width > 0 {
+                let narrowest = panel
+                    .series
+                    .iter()
+                    .filter_map(|&index| geometry.marks.get(index))
+                    .flat_map(|marks| match marks {
+                        Marks::Bars(bars) => bars.as_slice(),
+                        _ => &[],
+                    })
+                    // A lone estimate has its row to itself.
+                    .filter_map(|bar| bar.place.map(|(_, slot)| slot).filter(|slot| *slot < 0.5))
+                    .fold(1.0, f64::min);
+                let row = f64::from(measured_y.end - measured_y.start)
+                    / geometry.rows.len().max(1) as f64;
+                if row * narrowest < f64::from(tick_height) {
+                    numbers_room.set(0);
+                }
+            }
             // A map keeps its true proportions: the narrower range widens to
             // fill the plotting box.
             let ((x_min, x_max), (y_low, y_high)) = if plot_type == PlotType::Map {
@@ -3041,6 +3087,7 @@ fn draw_plot<DB: DrawingBackend>(
                 color_range,
                 legend_font: &font,
                 value_font,
+                estimate_font: (numbers_room.get() > 0).then_some(tick_font),
                 x_pixels: &x_pixels,
                 y_pixels: &y_pixels,
                 base,
@@ -4046,6 +4093,8 @@ mod tests {
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -4254,6 +4303,8 @@ mod tests {
             rows,
             marker: Vec::new(),
             unit: Vec::new(),
+            low: Vec::new(),
+            high: Vec::new(),
             color: Vec::new(),
         };
         let draw = |settings: &PlotSettings, style: &PlotStyle| -> Result<Bitmap> {
@@ -4489,6 +4540,8 @@ mod tests {
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
@@ -4643,6 +4696,8 @@ mod tests {
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -4759,6 +4814,8 @@ mod tests {
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             ..PlotSettings::default()
@@ -4919,6 +4976,8 @@ mod tests {
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["site".to_owned()].into(),
@@ -5061,6 +5120,8 @@ mod tests {
                 x: vec!["site".into()],
                 y: vec!["particle-monitor_PM2.5".into()],
                 unit: vec!["room".into()],
+                low: Vec::new(),
+                high: Vec::new(),
                 ..PlotGeneral::default()
             },
             ..PlotSettings::default()
@@ -5178,6 +5239,209 @@ mod tests {
             };
             let image = render_bitmap(&figure, 96.0)?;
             crate::render::reference_renders::check_image(&format!("values-{name}.png"), &image)?;
+        }
+        Ok(())
+    }
+
+    /// A model's results made elsewhere, as a forest plot: rows in the
+    /// file's order, the intervals as given, and the numbers beside them.
+    #[test]
+    fn estimates_are_drawn_as_the_table_gives_them() -> Result<()> {
+        use crate::ingest::{
+            table_import::{self, ImportFile, Role},
+            ScanCancellation,
+        };
+        use crate::plot_view::{interval_of, BarOrder, NoEffect};
+        let temp = tempfile::tempdir()?;
+        // A table as R's broom writes one, imported as one source.
+        let import =
+            |name: &str, body: &str| -> Result<(std::path::PathBuf, crate::model::Revision)> {
+                let path = temp.path().join(format!("{name}.csv"));
+                std::fs::write(&path, body)?;
+                let file = ImportFile { path, sheet: None };
+                let (_, mut plan) = table_import::read(&file, None, &ScanCancellation::default())?;
+                for column in &mut plan.columns {
+                    if column.role == Role::Metadata {
+                        column.role = Role::Measurement;
+                    }
+                }
+                let cache = temp.path().join(format!("cache-{name}"));
+                let revision = table_import::import(&plan, &cache, &ScanCancellation::default())?;
+                Ok((cache.canonicalize()?, revision))
+            };
+        const MODEL: &str = "term,model,estimate,conf.low,conf.high\n\
+            Stove: LPG,adjusted,0.52,0.31,0.87\n\
+            Stove: LPG,crude,0.44,0.27,0.71\n\
+            Household size,adjusted,1.08,0.95,1.23\n\
+            Household size,crude,1.11,0.98,1.26\n\
+            Kitchen outside,adjusted,0.71,,\n\
+            Age of cook,adjusted,,,\n\
+            Stacks fuels,crude,2.35,1.4,3.94\n";
+        let (cache, revision) = import("model", MODEL)?;
+        let columns = crate::model::DatasetColumns::new(&revision).schema.fields;
+        let field = |name: &str| -> String {
+            let mut names = columns.iter().map(|field| field.name.clone());
+            names
+                .find(|field| field == name || field.ends_with(&format!("_{name}")))
+                .unwrap_or_else(|| panic!("no {name} in {columns:?}"))
+        };
+        let names: Vec<String> = columns.iter().map(|field| field.name.clone()).collect();
+        let (low, high) = interval_of(&field("estimate"), &names).unwrap();
+        assert_eq!((&low, &high), (&field("conf.low"), &field("conf.high")));
+        let table = TableHistory::new(TableLayout::Full).settings()?;
+        let mut settings = PlotSettings {
+            general: PlotGeneral {
+                plot_type: PlotType::Estimates,
+                x: vec![field("term")],
+                y: vec![field("estimate")],
+                low: vec![low],
+                high: vec![high],
+                ..PlotGeneral::default()
+            },
+            groups: [field("model")].into(),
+            ..PlotSettings::default()
+        };
+        settings.components.no_effect = NoEffect::One;
+        settings.axes.y_log = true;
+        let prepared = |settings: &PlotSettings| -> Result<PreparedPlot> {
+            Ok(PreparedPlot::new(
+                prepare_plot(&cache, &revision, &table, settings)?,
+                settings.general.clone(),
+                vec![None],
+            ))
+        };
+        let shape = |plot: &PreparedPlot, components: &PlotComponents, log| {
+            let panels = plot_panels(plot, &[]);
+            plot.geometry(components, &panels, &[], log)
+        };
+        let plot = prepared(&settings)?;
+        assert_eq!(plot.series.len(), 2);
+        // Rows from the top in the file's order; none for a blank estimate.
+        let drawn = shape(&plot, &settings.components, false)?;
+        assert_eq!(
+            drawn.rows,
+            [
+                "Stacks fuels",
+                "Kitchen outside",
+                "Household size",
+                "Stove: LPG"
+            ]
+        );
+        let bars = |marks: &Marks| -> Vec<(usize, f64, bool, String)> {
+            let Marks::Bars(bars) = marks else {
+                panic!("estimates")
+            };
+            bars.iter()
+                .map(|bar| {
+                    let text = bar.text.clone().unwrap_or_default();
+                    (bar.category, bar.top, bar.error.is_some(), text)
+                })
+                .collect()
+        };
+        assert_eq!(
+            bars(&drawn.marks[0]),
+            [
+                (0, 0.52, true, "0.52 (0.31, 0.87)".to_owned()),
+                (1, 1.08, true, "1.08 (0.95, 1.23)".to_owned()),
+                (2, 0.71, false, "0.71".to_owned()),
+            ]
+        );
+        // On a log axis the interval's ends are their logarithms, and the
+        // axis fits them rather than starting at a power of ten.
+        let logged = shape(&plot, &settings.components, true)?;
+        let Marks::Bars(rows) = &logged.marks[0] else {
+            panic!("estimates")
+        };
+        let (down, up) = rows[0].error.unwrap();
+        assert!((rows[0].top - down - 0.31f64.log10()).abs() < 1e-12);
+        assert!((rows[0].top + up - 0.87f64.log10()).abs() < 1e-12);
+        assert!((logged.extents[0].0 .0 - 0.31f64.log10()).abs() < 1e-12);
+
+        let style = PlotStyle::default();
+        let texts = svg_texts(&svg_of(&plot, &settings, &style)?);
+        let find = |text: &str| texts.iter().find(|found| found.0 == text).cloned();
+        // Both groups' numbers on the row, right of the plot, in its order.
+        let first = find("0.52 (0.31, 0.87)").unwrap();
+        let second = find("0.44 (0.27, 0.71)").unwrap();
+        let name = find("Stove: LPG").unwrap();
+        assert!(first.1 == second.1 && first.2 < second.2 && name.1 < first.1);
+        assert!(
+            first.2 < name.2 + 5 && name.2 < second.2 + 5,
+            "{first:?} {name:?} {second:?}"
+        );
+
+        let mut sorted = settings.clone();
+        sorted.components.bar_order = BarOrder::Falling;
+        let falling = shape(&plot, &sorted.components, false)?;
+        assert_eq!(falling.rows.last().unwrap(), "Stacks fuels");
+        // The categories' list starts from the table's order, and hides.
+        assert_eq!(plot_categories(&plot).1[0], "Stove: LPG");
+        sorted.components.bar_order = BarOrder::Categories;
+        sorted.components.category_order = vec!["Household size".into()];
+        sorted.components.hidden_categories = ["Stacks fuels".to_owned()].into();
+        let own = shape(&plot, &sorted.components, false)?;
+        assert_eq!(
+            own.rows,
+            ["Kitchen outside", "Stove: LPG", "Household size"]
+        );
+
+        // Too low for the text of every row, the numbers are left out.
+        let mut flat = settings.clone();
+        flat.visual.height = 320;
+        flat.visual.tick_label_size = 24;
+        flat.legend.show = false;
+        assert!(!svg_of(&plot, &flat, &style)?.contains("0.52 (0.31"));
+
+        // Two rows on one spot, or ends the wrong way round, stop it.
+        let mut same = settings.clone();
+        same.groups.clear();
+        let error = prepared(&same).err().unwrap().to_string();
+        assert!(error.contains("Two rows are named Stove: LPG"), "{error}");
+        let mut turned = settings.clone();
+        std::mem::swap(&mut turned.general.low, &mut turned.general.high);
+        let error = prepared(&turned).err().unwrap().to_string();
+        assert!(error.contains("low end (0.87) is above"), "{error}");
+        let mut half = settings.clone();
+        half.general.high.clear();
+        assert!(prepared(&half)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("both ends"));
+        // No effect at 0 has no place on a log axis.
+        let mut zero = settings.clone();
+        zero.components.no_effect = NoEffect::Zero;
+        let error = svg_of(&plot, &zero, &style).err().unwrap().to_string();
+        assert!(error.contains("no zero"), "{error}");
+        zero.axes.y_log = false;
+        svg_of(&plot, &zero, &style)?;
+
+        for name in ["across", "upright", "panels"] {
+            let mut look = settings.clone();
+            look.components.upright_estimates = name == "upright";
+            let panels: Vec<String> = match name {
+                "panels" => vec![field("model")],
+                _ => Vec::new(),
+            };
+            let colors = series_colors(&plot, &panels, &mut SeriesColors::default())?;
+            let figure = Figure {
+                plot: &plot,
+                legend: &look.legend,
+                visual: &look.visual,
+                canvas: &look.canvas,
+                panel_variables: &panels,
+                panel_layout: PanelLayout::default(),
+                colors: &colors,
+                components: &look.components,
+                axes: &look.axes,
+                references: &look.references,
+                style: &style,
+            };
+            let image = render_bitmap(&figure, 96.0)?;
+            crate::render::reference_renders::check_image(
+                &format!("estimates-{name}.png"),
+                &image,
+            )?;
         }
         Ok(())
     }
@@ -5588,6 +5852,8 @@ mod tests {
                 y: vec!["particle-monitor_PM2.5".into()],
                 marker: vec!["particle-monitor_Status".into()],
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
                 ..PlotGeneral::default()
             },
@@ -5747,6 +6013,8 @@ mod tests {
                 rows: vec!["household".into()],
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["arm".to_owned()].into(),
@@ -5884,6 +6152,8 @@ mod tests {
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
@@ -6061,6 +6331,8 @@ mod tests {
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -6413,6 +6685,8 @@ mod tests {
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -6534,6 +6808,8 @@ mod tests {
                     rows: Vec::new(),
                     marker: Vec::new(),
                     unit: Vec::new(),
+                    low: Vec::new(),
+                    high: Vec::new(),
                     color: Vec::new(),
                 },
                 groups: [group.to_owned()].into(),
@@ -6617,6 +6893,8 @@ mod tests {
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -6813,6 +7091,8 @@ mod tests {
             rows: rows.iter().map(|&field| field.to_owned()).collect(),
             marker: Vec::new(),
             unit: Vec::new(),
+            low: Vec::new(),
+            high: Vec::new(),
             color: Vec::new(),
         };
         let axes = |x: (&str, &str), y: (&str, &str)| PlotAxes {
@@ -7075,6 +7355,8 @@ optional = true
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: vec!["gps_PM2.5".into()],
             },
             ..PlotSettings::default()
@@ -7446,6 +7728,8 @@ optional = true
                 rows: vec!["room".into()],
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             ..PlotSettings::default()
@@ -7621,6 +7905,8 @@ optional = true
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             ..PlotSettings::default()

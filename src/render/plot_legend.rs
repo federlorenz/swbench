@@ -1,5 +1,5 @@
 use super::styled::{draw_marker, Stroke, Swatch};
-use crate::plot_view::{BarStyle, LegendPosition, MapMarks, PlotComponents, PlotLegend, PlotType};
+use crate::plot_view::{LegendPosition, MapMarks, PlotComponents, PlotLegend, PlotType};
 use anyhow::{anyhow, Result};
 use plotters::{
     coord::Shift,
@@ -32,13 +32,17 @@ impl LegendKey {
     pub fn for_plot(plot_type: PlotType, components: &PlotComponents) -> Self {
         match plot_type {
             PlotType::Line => Self::Line,
-            PlotType::Bar if components.bar_style == BarStyle::Points => Self::Marker,
+            _ if components.draws_estimates(plot_type) => Self::Marker,
             PlotType::Histogram if components.histogram_view.is_curve() => Self::Line,
             PlotType::Scatter => Self::Marker,
             PlotType::Paired | PlotType::Events => Self::Line,
             PlotType::Map if components.map_marks == MapMarks::Tracks => Self::Line,
             PlotType::Map => Self::Marker,
-            PlotType::Box | PlotType::Bar | PlotType::Histogram | PlotType::Heatmap => Self::Patch,
+            PlotType::Box
+            | PlotType::Bar
+            | PlotType::Histogram
+            | PlotType::Heatmap
+            | PlotType::Estimates => Self::Patch,
         }
     }
 }
