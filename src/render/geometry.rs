@@ -5,13 +5,15 @@ use super::{
     events, exceedance_curve, heatmap_names, union, Bar, Geometry, Marks, Nonpositive, Panel,
     PreparedPlot, PreparedSeries, Scatter, XAxis,
 };
-use crate::render::plot_marks::{bin_edges, error_reach, histogram, normalise, BoxStats};
+use crate::render::plot_marks::{
+    bin_edges, error_reach, histogram, normalise, spread_points, BoxStats,
+};
 use crate::{
     dataset::Value,
     line_plot::{SeriesData, CATEGORY_SEPARATOR},
     plot_view::{
-        BarOrder, BarStyle, EventSource, HistogramLayout, HistogramView, PlotComponents, PlotType,
-        ScatterFit, ScatterView,
+        BarOrder, BarStatistic, BarStyle, EventSource, HistogramLayout, HistogramView,
+        PlotComponents, PlotType, ScatterFit, ScatterView,
     },
     query::display_view_cell,
     records,
@@ -63,6 +65,7 @@ impl Geometry {
             cell_range: None,
             single_readings: false,
             nonpositive: Nonpositive::default(),
+            counts: Vec::new(),
         }
     }
 }
@@ -658,15 +661,47 @@ fn bins(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
     })
 }
 
+/// The most points drawn over boxes or bars: more would hide each other,
+/// and make an SVG file too large to open.
+pub const MAX_POINTS: usize = 20_000;
+
+/// Check that the points of `plot`'s shown categories are few enough to
+/// draw, where they are to be.
+fn check_points(
+    plot: &PreparedPlot,
+    components: &PlotComponents,
+    categories: &Categories<'_>,
+) -> Result<bool> {
+    if !components.draws_points(plot.general.plot_type) {
+        return Ok(false);
+    }
+    let shown = plot
+        .series
+        .iter()
+        .flat_map(values)
+        .filter(|(category, _)| categories.index(category).is_some());
+    let count: usize = shown.map(|(_, readings)| readings.len()).sum();
+    anyhow::ensure!(
+        count <= MAX_POINTS,
+        "There are {count} values to show as points, and at most {MAX_POINTS} are drawn. Choose \
+         a column for one value per household or monitor under General, or untick Show points \
+         under Components; violins show the shape of many values"
+    );
+    Ok(true)
+}
+
 /// Box plots: a box for each shown category, side by side among a panel's
 /// series.
 fn boxes(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> Result<Geometry> {
     let series = &plot.series;
     let categories = Categories::new(plot, components);
+    let points = check_points(plot, components, &categories)?;
+    let mut counts = Vec::new();
     let mut marks = Vec::with_capacity(series.len());
     let mut extents = Vec::with_capacity(series.len());
     for line in series {
         let mut boxes = Vec::new();
+        let mut count = vec![0; categories.names.len()];
         let mut y = (f64::INFINITY, f64::NEG_INFINITY);
         let mut extend = |value: f64| y = (y.0.min(value), y.1.max(value));
         for (category, readings) in values(line) {
@@ -674,8 +709,9 @@ fn boxes(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> 
             let Some(category) = categories.index(category) else {
                 continue;
             };
+            count[category] = readings.len();
             if let Some(stats) = BoxStats::new(readings) {
-                let stats = if components.violin {
+                let mut stats = if components.violin {
                     stats.with_violin(readings)
                 } else {
                     stats
@@ -687,7 +723,10 @@ fn boxes(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> 
                     extend(first.0);
                     extend(last.0);
                 }
-                if components.outliers {
+                if points {
+                    stats.points = spread_points(readings);
+                }
+                if components.outliers || points {
                     stats.outliers.iter().copied().for_each(&mut extend);
                 }
                 if components.means {
@@ -698,8 +737,12 @@ fn boxes(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> 
         }
         extents.push((categories.extent(), y));
         marks.push(Marks::Boxes(boxes));
+        if components.show_counts {
+            counts.push(count);
+        }
     }
     Ok(Geometry {
+        counts,
         slots: category_slots(series.len(), panels),
         ..Geometry::plain(XAxis::Categories(categories.names), marks, extents, false)
     })
@@ -712,7 +755,26 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
     let series = &plot.series;
     let categories = Categories::new(plot, components);
     let stacked = components.stacks_bars();
+    let points = check_points(plot, components, &categories)?;
     let mut nonpositive = Nonpositive::default();
+    // The values each bar is of, without those a geometric mean leaves out.
+    let mut counts = Vec::new();
+    if components.show_counts {
+        let positive_only =
+            components.statistic == BarStatistic::GeoMean && components.skip_nonpositive;
+        for line in series {
+            let mut count = vec![0; categories.names.len()];
+            for (category, readings) in values(line) {
+                if let Some(category) = categories.index(category) {
+                    count[category] = readings
+                        .iter()
+                        .filter(|value| !positive_only || **value > 0.0)
+                        .count();
+                }
+            }
+            counts.push(count);
+        }
+    }
     let mut marks = Vec::with_capacity(series.len());
     let mut extents = Vec::with_capacity(series.len());
     let mut bars: Vec<Vec<Bar>> = series
@@ -733,6 +795,10 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
                         top: value,
                         error,
                         place: None,
+                        points: match points {
+                            true => spread_points(readings),
+                            false => Vec::new(),
+                        },
                     })
                 })
                 .collect()
@@ -773,6 +839,9 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
             .iter()
             .map(|&old| category_names[old].clone())
             .collect();
+        for count in &mut counts {
+            *count = order.iter().map(|&old| count[old]).collect();
+        }
     }
     // Bars and points share their category only with the groups that
     // have a value there, so a group's lone bar sits on the centre.
@@ -828,9 +897,10 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
         let y = union(
             zero.then_some((0.0, 0.0))
                 .into_iter()
-                .chain(bars.iter().map(|bar| {
+                .chain(bars.iter().flat_map(|bar| {
                     let (down, up) = bar.error.unwrap_or((0.0, 0.0));
-                    (bar.top - down, bar.top + up)
+                    let points = bar.points.iter().map(|point| (point.0, point.0));
+                    std::iter::once((bar.top - down, bar.top + up)).chain(points)
                 })),
         );
         extents.push((extent, y));
@@ -841,6 +911,7 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
     nonpositive.check(marks.iter().any(any_shown))?;
     let geometry = Geometry {
         nonpositive,
+        counts,
         ..Geometry::plain(XAxis::Categories(category_names), marks, extents, zero)
     };
     if stacked {

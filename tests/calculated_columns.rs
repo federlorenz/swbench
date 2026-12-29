@@ -479,6 +479,7 @@ fn calculations_on_measurements_give_a_value_per_reading() -> anyhow::Result<()>
             y: vec!["upas_corrected".into()],
             rows: Vec::new(),
             marker: Vec::new(),
+            unit: Vec::new(),
             color: Vec::new(),
         },
         ..PlotSettings::default()

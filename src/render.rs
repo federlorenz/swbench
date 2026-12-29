@@ -197,6 +197,7 @@ impl PreparedPlot {
                             .iter()
                             .map(|(_, stats)| {
                                 64 + stats.outliers.len() * 8
+                                    + stats.points.len() * 16
                                     + (stats.shape.len() + stats.log_shape.len()) * 16
                             })
                             .sum(),
@@ -1331,6 +1332,9 @@ struct Bar {
     /// The offset from its category's centre and the width of its slot,
     /// among the groups with a value there, in place of its series' slot.
     place: Option<(f64, f64)>,
+    /// The values the bar is of and where each is drawn across it, from −1
+    /// to 1; empty unless they are shown.
+    points: Vec<(f64, f64)>,
 }
 
 #[derive(Clone)]
@@ -1371,6 +1375,22 @@ struct Geometry {
     single_readings: bool,
     /// What a geometric mean could not take in.
     nonpositive: Nonpositive,
+    /// How many values each series has in each category drawn, in place
+    /// order, where they are written under it; else empty.
+    counts: Vec<Vec<usize>>,
+}
+
+impl Geometry {
+    /// `n = 24` for a category: how many values each of a panel's series
+    /// has there, in the legend's order.
+    fn count_label(&self, category: usize, series: &[usize]) -> Option<String> {
+        let counts: Vec<String> = series
+            .iter()
+            .filter_map(|&index| self.counts.get(index)?.get(category))
+            .map(usize::to_string)
+            .collect();
+        (!counts.is_empty()).then(|| format!("n = {}", counts.join(", ")))
+    }
 }
 
 /// Readings at or below zero, which have no logarithm, met by a plot of
@@ -1500,6 +1520,17 @@ fn log_or_floor(value: f64) -> f64 {
     }
 }
 
+/// Points over a box or bar on a log scale: those above zero, spread by how
+/// close their logarithms are.
+fn log_points(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let logs: Vec<f64> = points
+        .iter()
+        .filter(|(value, _)| *value > 0.0)
+        .map(|(value, _)| value.log10())
+        .collect();
+    plot_marks::spread_points(&logs)
+}
+
 /// Boxes, bars and histogram bins, worked out from the readings, put on a
 /// log Y scale, as Matplotlib draws them: bars and bins rest below the
 /// axis, and each series' extent spans only what can be shown.
@@ -1532,6 +1563,7 @@ fn log_marks(marks: &mut [Marks], extents: &mut [Extent]) {
                         .for_each(|value| *value = value.log10());
                     // The violin of the readings' log10.
                     stats.shape = std::mem::take(&mut stats.log_shape);
+                    stats.points = log_points(&stats.points);
                 }
                 let mut values = boxes.iter().flat_map(|(_, stats)| {
                     [stats.low_whisker, stats.high_whisker, stats.mean]
@@ -1539,6 +1571,7 @@ fn log_marks(marks: &mut [Marks], extents: &mut [Extent]) {
                         .chain(stats.outliers.iter().copied())
                         .chain(stats.shape.first().map(|point| point.0))
                         .chain(stats.shape.last().map(|point| point.0))
+                        .chain(stats.points.iter().map(|point| point.0))
                 });
                 extent.1 = shown(&mut values);
             }
@@ -1553,10 +1586,13 @@ fn log_marks(marks: &mut [Marks], extents: &mut [Extent]) {
                     });
                     bar.bottom = log_or_floor(bar.bottom);
                     bar.top = top;
+                    bar.points = log_points(&bar.points);
                 }
                 let mut values = bars.iter().flat_map(|bar| {
                     let (down, up) = bar.error.unwrap_or((0.0, 0.0));
                     [bar.top, bar.top - down, bar.top + up]
+                        .into_iter()
+                        .chain(bar.points.iter().map(|point| point.0))
                 });
                 extent.1 = shown(&mut values);
                 // Bars rise from the power of ten below the lowest.
@@ -2506,9 +2542,27 @@ fn draw_plot<DB: DrawingBackend>(
             .map(format_y)
             .collect()
     };
+    // The group sizes of bars on their side follow each category's name.
+    let row_count = |row: usize, series: &[usize]| {
+        let category = horizontal.then(|| geometry.rows.len().checked_sub(row + 1))??;
+        let count = geometry.count_label(category, series)?;
+        Some(format!(" ({count})"))
+    };
     let widest_y_label = y_labels
         .iter()
-        .map(|label| text_size(tick_font, &style.y_axis.tick_label(label)).map(|(width, _)| width))
+        .enumerate()
+        .flat_map(|(row, label)| {
+            let label = style.y_axis.tick_label(label);
+            let counted: Vec<String> = panels
+                .iter()
+                .filter_map(|panel| Some(format!("{label}{}", row_count(row, &panel.series)?)))
+                .collect();
+            match counted.is_empty() {
+                true => vec![label],
+                false => counted,
+            }
+        })
+        .map(|label| text_size(tick_font, &label).map(|(width, _)| width))
         .collect::<Result<Vec<_>>>()?
         .into_iter()
         .max()
@@ -2800,8 +2854,21 @@ fn draw_plot<DB: DrawingBackend>(
             let axis_width = x_pixels.end - x_pixels.start;
             // Upright labels take their height along the axis.
             // Labels are measured as drawn, in their own wording.
-            let label_width = |label: &String| {
-                let label = style.x_axis.tick_label(label);
+            let with_count = |label: String, tick: f64| {
+                // A lone box without a category has only its count.
+                let named = !label.is_empty() || geometry.counts.iter().all(|of| of.len() == 1);
+                let count = named
+                    .then(|| geometry.count_label(tick.round() as usize, &panel.series))
+                    .flatten()
+                    .filter(|_| !horizontal);
+                match count {
+                    Some(count) if label.is_empty() => count,
+                    Some(count) => format!("{label}\n{count}"),
+                    None => label,
+                }
+            };
+            let label_width = |label: &String, tick: f64| {
+                let label = with_count(style.x_axis.tick_label(label), tick);
                 if vertical_x && !label.contains('\n') {
                     return tick_height;
                 }
@@ -2819,11 +2886,12 @@ fn draw_plot<DB: DrawingBackend>(
             let fits = |ticks: &[f64], labels: &[String]| {
                 let widths: Vec<_> = labels
                     .iter()
-                    .map(|label| {
+                    .zip(ticks)
+                    .map(|(label, &tick)| {
                         if label.is_empty() {
                             0
                         } else {
-                            label_width(label)
+                            label_width(label, tick)
                         }
                     })
                     .collect();
@@ -2856,7 +2924,8 @@ fn draw_plot<DB: DrawingBackend>(
             }
             let x_tick_labels: Vec<String> = x_tick_labels
                 .iter()
-                .map(|label| style.x_axis.tick_label(label))
+                .zip(&x_ticks_at)
+                .map(|(label, &tick)| with_count(style.x_axis.tick_label(label), tick))
                 .collect();
             let categorical = matches!(geometry.x_axis, XAxis::Categories(_));
             let x_ticks = x_ticks_at.len().max(1);
@@ -3046,6 +3115,9 @@ fn draw_plot<DB: DrawingBackend>(
                     x_ticks: (&x_ticks_at, &x_tick_labels),
                     y_ticks: &y_ticks_at,
                     y_tick_label: &y_tick_label,
+                    y_tick_note: &|value| {
+                        row_count(value.round() as usize, &panel.series).unwrap_or_default()
+                    },
                     corner: (x_min, y_range.start),
                     hide_x_labels: panel_layout.hide_x_labels,
                     drawn: panel_layout.ticks,
@@ -3973,6 +4045,7 @@ mod tests {
                 y: vec![pm.clone()],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -4180,6 +4253,7 @@ mod tests {
             y: vec![pm.clone()],
             rows,
             marker: Vec::new(),
+            unit: Vec::new(),
             color: Vec::new(),
         };
         let draw = |settings: &PlotSettings, style: &PlotStyle| -> Result<Bitmap> {
@@ -4414,6 +4488,7 @@ mod tests {
                 y: vec![pm.clone()],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
@@ -4567,6 +4642,7 @@ mod tests {
                 y: vec!["particle-monitor_PM2.5".into()],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -4682,6 +4758,7 @@ mod tests {
                 y: vec!["particle-monitor_PM2.5".into()],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             ..PlotSettings::default()
@@ -4841,6 +4918,7 @@ mod tests {
                 y: vec!["particle-monitor_PM2.5".into()],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["site".to_owned()].into(),
@@ -4945,9 +5023,165 @@ mod tests {
         Ok(())
     }
 
-    /// A paired plot draws one line per household from baseline to
-    /// follow-up, through the mean of its readings at each, with each arm's
-    /// block side by side and a bold line through the arm's mean.
+    /// Values drawn over boxes and bars, with how many there are: every
+    /// reading, or one value per household.
+    #[test]
+    fn values_and_group_sizes_are_drawn_over_boxes_and_bars() -> Result<()> {
+        use crate::plot_view::{BarStyle, ErrorBars};
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("logs");
+        // Eight households in the first arm and five in the second, the
+        // last with a reading of 0 and no other.
+        for index in 0..13u32 {
+            let site = if index < 8 { "Control" } else { "Intervention" };
+            let folder = root.join(site).join(format!("HH-{index:02}"));
+            std::fs::create_dir_all(&folder)?;
+            let mut body = String::from("timestamp,pm25\n");
+            for minute in 0..if index == 12 { 1 } else { 40u32 } {
+                let level = f64::from(index % 12 * 9 % 40 + 12) * f64::from(u32::from(index < 12));
+                let value = level * (0.6 + f64::from(minute * 7 % 11) * 0.1);
+                body.push_str(&format!("2026-10-01T08:{minute:02}:00Z,{value:.2}\n"));
+            }
+            std::fs::write(folder.join("measure.csv"), body)?;
+        }
+        let workspace = temp.path().join("cache");
+        let config = Config::load(Path::new("demo/schemas.toml"))?;
+        let revision = ingest::scan(&root, &workspace, &config)?;
+        let table = TableHistory::new(TableLayout::Full).settings()?;
+        let prepared = |settings: &PlotSettings| -> Result<PreparedPlot> {
+            Ok(PreparedPlot::new(
+                prepare_plot(&workspace, &revision, &table, settings)?,
+                settings.general.clone(),
+                vec![Some("µg/m³".into())],
+            ))
+        };
+        let mut settings = PlotSettings {
+            general: PlotGeneral {
+                plot_type: PlotType::Box,
+                x: vec!["site".into()],
+                y: vec!["particle-monitor_PM2.5".into()],
+                unit: vec!["room".into()],
+                ..PlotGeneral::default()
+            },
+            ..PlotSettings::default()
+        };
+        settings.components.show_points = true;
+        settings.components.show_counts = true;
+        let of_households = prepared(&settings)?;
+        let mut every = settings.clone();
+        every.general.unit.clear();
+        let of_readings = prepared(&every)?;
+        let shape = |plot: &PreparedPlot, components: &PlotComponents, log| {
+            let panels = plot_panels(plot, &[]);
+            plot.geometry(components, &panels, &[], log)
+        };
+        let points = |marks: &Marks| -> Vec<usize> {
+            match marks {
+                Marks::Boxes(boxes) => boxes.iter().map(|(_, of)| of.points.len()).collect(),
+                Marks::Bars(bars) => bars.iter().map(|bar| bar.points.len()).collect(),
+                _ => panic!("boxes or bars"),
+            }
+        };
+        let boxes = shape(&of_households, &settings.components, false)?;
+        assert_eq!(boxes.counts, [[8, 5]]);
+        assert_eq!(points(&boxes.marks[0]), [8, 5]);
+        assert_eq!(
+            shape(&of_readings, &every.components, false)?.counts,
+            [[320, 161]]
+        );
+        // The household at 0 has no place on a log axis.
+        let logged = shape(&of_households, &settings.components, true)?;
+        assert_eq!(points(&logged.marks[0]), [8, 4]);
+
+        // Under each category as drawn, above the axis title.
+        let style = PlotStyle::default();
+        let texts = svg_texts(&svg_of(&of_households, &settings, &style)?);
+        let find = |name: &str| texts.iter().find(|text| text.0 == name).cloned();
+        let (name, count) = (find("Control").unwrap(), find("n = 8").unwrap());
+        assert!(name.1 == count.1 && name.2 < count.2, "{name:?} {count:?}");
+        assert!(find("n = 5").is_some());
+        let plain = {
+            let mut plain = settings.clone();
+            plain.components.show_points = false;
+            plain.components.show_counts = false;
+            plain
+        };
+        let without = svg_of(&of_households, &plain, &style)?;
+        assert!(!without.contains("n = 8"));
+
+        // Two groups share a category's line, and a group with none has 0.
+        let mut grouped = settings.clone();
+        grouped.groups = ["site".to_owned()].into();
+        grouped.general.x = Vec::new();
+        grouped.general.x.push("room".into());
+        let plot = prepared(&grouped)?;
+        let drawn = shape(&plot, &grouped.components, false)?;
+        assert_eq!(drawn.count_label(0, &[0, 1]).as_deref(), Some("n = 1, 0"));
+        assert_eq!(drawn.count_label(12, &[0, 1]).as_deref(), Some("n = 0, 1"));
+
+        // Bars on their side name the size after the category.
+        let mut bars = settings.clone();
+        bars.general.plot_type = PlotType::Bar;
+        bars.components.horizontal = true;
+        bars.components.error_bars = ErrorBars::Ci95;
+        let plot = prepared(&bars)?;
+        let svg = svg_of(&plot, &bars, &style)?;
+        assert!(svg.contains("Control (n = 8)") && svg.contains("Intervention (n = 5)"));
+        let drawn = shape(&plot, &bars.components, false)?;
+        assert_eq!(points(&drawn.marks[0]), [8, 5]);
+        // A sum isn't among its values, nor are stacked bars.
+        bars.components.statistic = crate::plot_view::BarStatistic::Sum;
+        let drawn = shape(&plot, &bars.components, false)?;
+        assert_eq!(points(&drawn.marks[0]), [0, 0]);
+
+        // Too many to draw say what to do instead.
+        let mut many = prepared(&every)?;
+        let SeriesData::Values(values) = &mut many.series[0].data else {
+            panic!("values")
+        };
+        values[0].1 = vec![1.0; geometry::MAX_POINTS + 1];
+        let error = shape(&many, &every.components, false)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("one value per household"), "{error}");
+        every.components.show_points = false;
+        assert!(shape(&many, &every.components, false).is_ok());
+
+        // How they look.
+        let looks = [
+            ("boxes", PlotType::Box, false, BarStyle::Bars),
+            ("violins", PlotType::Box, true, BarStyle::Bars),
+            ("bars", PlotType::Bar, false, BarStyle::Bars),
+            ("means", PlotType::Bar, false, BarStyle::Points),
+        ];
+        for (name, plot_type, violin, bar_style) in looks {
+            let mut look = settings.clone();
+            look.general.plot_type = plot_type;
+            look.components.violin = violin;
+            look.components.bar_style = bar_style;
+            look.components.error_bars = ErrorBars::Ci95;
+            let plot = prepared(&look)?;
+            let colors = series_colors(&plot, &[], &mut SeriesColors::default())?;
+            let figure = Figure {
+                plot: &plot,
+                legend: &look.legend,
+                visual: &look.visual,
+                canvas: &look.canvas,
+                panel_variables: &[],
+                panel_layout: PanelLayout::default(),
+                colors: &colors,
+                components: &look.components,
+                axes: &look.axes,
+                references: &look.references,
+                style: &style,
+            };
+            let image = render_bitmap(&figure, 96.0)?;
+            crate::render::reference_renders::check_image(&format!("values-{name}.png"), &image)?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn long_titles_are_cut_to_fit() -> Result<()> {
         use plotters::style::IntoFont;
@@ -5353,6 +5587,7 @@ mod tests {
                 x: vec!["timestamp".into()],
                 y: vec!["particle-monitor_PM2.5".into()],
                 marker: vec!["particle-monitor_Status".into()],
+                unit: Vec::new(),
                 color: Vec::new(),
                 ..PlotGeneral::default()
             },
@@ -5511,6 +5746,7 @@ mod tests {
                 y: vec!["particle-monitor_PM2.5".into()],
                 rows: vec!["household".into()],
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["arm".to_owned()].into(),
@@ -5647,6 +5883,7 @@ mod tests {
                 y: vec![pm.clone()],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
@@ -5823,6 +6060,7 @@ mod tests {
                 y: vec![pm.clone()],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -6174,6 +6412,7 @@ mod tests {
                 y: vec![format!("{pm}_mean")],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -6294,6 +6533,7 @@ mod tests {
                     y: vec![format!("{pm}_mean")],
                     rows: Vec::new(),
                     marker: Vec::new(),
+                    unit: Vec::new(),
                     color: Vec::new(),
                 },
                 groups: [group.to_owned()].into(),
@@ -6376,6 +6616,7 @@ mod tests {
                 y: vec![pm.clone()],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -6571,6 +6812,7 @@ mod tests {
             y: y.iter().map(|&field| field.to_owned()).collect(),
             rows: rows.iter().map(|&field| field.to_owned()).collect(),
             marker: Vec::new(),
+            unit: Vec::new(),
             color: Vec::new(),
         };
         let axes = |x: (&str, &str), y: (&str, &str)| PlotAxes {
@@ -6832,6 +7074,7 @@ optional = true
                 y: vec!["gps_Latitude".into()],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: vec!["gps_PM2.5".into()],
             },
             ..PlotSettings::default()
@@ -7202,6 +7445,7 @@ optional = true
                 y: vec![pm.clone()],
                 rows: vec!["room".into()],
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             ..PlotSettings::default()
@@ -7376,6 +7620,7 @@ optional = true
                 y: vec!["particle-monitor_PM2.5".into()],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             ..PlotSettings::default()

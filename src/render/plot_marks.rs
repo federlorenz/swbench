@@ -31,6 +31,9 @@ pub struct BoxStats {
     /// `log_shape`, the same of the readings' log10, for a log axis.
     pub shape: Vec<(f64, f64)>,
     pub log_shape: Vec<(f64, f64)>,
+    /// Each reading and where it is drawn across the box, from −1 to 1;
+    /// empty unless they are shown.
+    pub points: Vec<(f64, f64)>,
 }
 
 impl BoxStats {
@@ -72,6 +75,7 @@ impl BoxStats {
                 .collect(),
             shape: Vec::new(),
             log_shape: Vec::new(),
+            points: Vec::new(),
         })
     }
 
@@ -86,6 +90,41 @@ impl BoxStats {
         self.log_shape = density_shape(&logged);
         self
     }
+}
+
+/// The values with a place across their box or bar for each, from −1 to 1:
+/// spread the wider the more others are near it, so that points lie apart
+/// and within the values' own violin. The places follow the van der Corput
+/// sequence over the values in order, so a plot is the same each time.
+pub fn spread_points(values: &[f64]) -> Vec<(f64, f64)> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let shape = density_shape(&sorted);
+    let width = |value: f64| {
+        let after = shape.partition_point(|point| point.0 < value);
+        match (after.checked_sub(1).map(|at| shape[at]), shape.get(after)) {
+            (Some((x0, y0)), Some(&(x1, y1))) if x1 > x0 => {
+                y0 + (y1 - y0) * (value - x0) / (x1 - x0)
+            }
+            (_, Some(&(_, width))) | (Some((_, width)), None) => width,
+            // Values that do not vary spread fully.
+            (None, None) => 1.0,
+        }
+    };
+    let alone = sorted.len() == 1;
+    sorted
+        .iter()
+        .enumerate()
+        .map(|(index, &value)| {
+            let place = 2.0 * van_der_corput(index as u32 + 1) - 1.0;
+            (value, if alone { 0.0 } else { place * width(value) })
+        })
+        .collect()
+}
+
+/// The van der Corput sequence in base 2: ½, ¼, ¾, ⅛, ⅝…
+fn van_der_corput(index: u32) -> f64 {
+    f64::from(index.reverse_bits()) / 2f64.powi(32)
 }
 
 /// How many points a violin's outline has.
@@ -514,6 +553,34 @@ mod tests {
         };
         assert!((bar_value(&zero, left_out).unwrap() - 10.0).abs() < 1e-12);
         assert_eq!(bar_value(&[0.0, -1.0], left_out), None);
+    }
+
+    #[test]
+    fn points_spread_by_how_many_are_alike() {
+        // One alone sits on the centre; two alike lie either side of it.
+        assert_eq!(spread_points(&[4.0]), [(4.0, 0.0)]);
+        assert_eq!(
+            spread_points(&[4.0; 3]),
+            [(4.0, 0.0), (4.0, -0.5), (4.0, 0.5)]
+        );
+        // Many in the middle spread wide, the few at the ends hardly.
+        let mut values: Vec<f64> = (0..200).map(|i| 50.0 + f64::from(i % 20) * 0.1).collect();
+        values.extend([30.0, 70.0]);
+        let points = spread_points(&values);
+        assert!(points.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+        assert!(points.iter().all(|point| point.1.abs() <= 1.0));
+        assert!(points[0].1.abs() < 0.1 && points[201].1.abs() < 0.1);
+        let (left, right) = points
+            .iter()
+            .fold((0.0f64, 0.0f64), |(l, r), p| (l.min(p.1), r.max(p.1)));
+        assert!(left < -0.8 && right > 0.8, "{left} {right}");
+        assert!(spread_points(&[]).is_empty());
+        values.reverse();
+        assert_eq!(
+            points,
+            spread_points(&values),
+            "whatever order they come in"
+        );
     }
 
     #[test]

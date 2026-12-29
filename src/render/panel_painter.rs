@@ -82,6 +82,9 @@ pub struct SummaryLook<'a> {
     pub row_gap: i32,
 }
 
+/// How opaque a box's or bar's fill is behind the points drawn over it.
+const BEHIND_POINTS: f64 = 0.3;
+
 fn draw_error(error: impl std::fmt::Display) -> anyhow::Error {
     anyhow!("{error}")
 }
@@ -534,6 +537,39 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
         Ok(())
     }
 
+    /// The values a box or bar is of, drawn over it: `reach` is how far they
+    /// spread from its centre, in categories, and `at` places a category
+    /// and value.
+    fn values(
+        &self,
+        mark: &SeriesMark,
+        points: &[(f64, f64)],
+        (centre, reach): (f64, f64),
+        fade: f64,
+        at: &dyn Fn(f64, f64) -> (f64, f64),
+    ) -> Result<()> {
+        let radius = self
+            .px(mark.marker_size.unwrap_or(self.components.marker_size))
+            .max(1);
+        let opacity = f64::from(self.components.marker_opacity) / 100.0 * fade;
+        for (index, &(value, place)) in points.iter().enumerate() {
+            if index % 8192 == 0 {
+                records::check_cancelled()?;
+            }
+            let point = at(centre + place * reach, value);
+            if self.window.contains(point) {
+                draw_marker(
+                    self.area,
+                    (self.to_pixel)(point.0, point.1),
+                    radius,
+                    mark.marker,
+                    mark.color.mix(opacity),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     /// Bars, or points with their error bars.
     fn bars(&self, mark: &SeriesMark, bars: &[Bar], (offset, slot): (f64, f64)) -> Result<()> {
         let &Self {
@@ -566,6 +602,10 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
             let (shift, width) = bar.place.unwrap_or((offset, slot));
             let centre = bar.category as f64 + shift;
             let half = width / 2.0;
+            // The values lie faint beneath a point and its error bar.
+            if points {
+                self.values(mark, &bar.points, (centre, half * 0.8), 0.5, &at)?;
+            }
             // A point's error bar lies beneath it.
             if let (true, Some((down, up))) = (points, bar.error) {
                 let ends = [at(centre, bar.top - down), at(centre, bar.top + up)];
@@ -601,6 +641,7 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
                 let corners = (to_pixel(a.0, a.1), to_pixel(b.0, b.1));
                 let fill = match mark.opacity {
                     Some(opacity) => color.mix(opacity).filled(),
+                    None if !bar.points.is_empty() => color.mix(BEHIND_POINTS).filled(),
                     None => color.filled(),
                 };
                 area.draw(&Rectangle::new([corners.0, corners.1], fill))
@@ -609,6 +650,7 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
                     outline.draw_box(area, corners, pixel_scale)?;
                 }
             }
+            self.values(mark, &bar.points, (centre, half * 0.8), 1.0, &at)?;
             // Error bars above the bars, as Matplotlib draws
             // them.
             if let Some((down, up)) = bar.error {
@@ -806,6 +848,10 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
             // A violin's outline, with a slim box inside it.
             let violin = components.violin && !stats.shape.is_empty();
             let box_half = if violin { half * 0.12 } else { half };
+            let shown = !stats.points.is_empty();
+            let fill_opacity = mark
+                .opacity
+                .unwrap_or(if shown { BEHIND_POINTS } else { 0.8 });
             if violin {
                 let inside = clip_shape(&stats.shape, window.y);
                 for piece in inside {
@@ -822,7 +868,7 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
                     if outline.len() >= 3 {
                         area.draw(&Polygon::new(
                             outline.clone(),
-                            color.mix(mark.opacity.unwrap_or(0.8)).filled(),
+                            color.mix(fill_opacity).filled(),
                         ))
                         .map_err(draw_error)?;
                         let mut closed = outline;
@@ -832,6 +878,13 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
                     }
                 }
             }
+            // The points lie over a violin's shape or a box's fill, under
+            // the lines that sum them up.
+            let place = |x: f64, value: f64| (x, value);
+            let reach = (centre, half * 0.85);
+            if violin {
+                self.values(mark, &stats.points, reach, 1.0, &place)?;
+            }
             if let Some([a, b]) =
                 window.rectangle((centre - box_half, stats.q3), (centre + box_half, stats.q1))
             {
@@ -839,13 +892,16 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
                 let fill = if violin {
                     opaque(foreground).filled()
                 } else {
-                    color.mix(mark.opacity.unwrap_or(0.8)).filled()
+                    color.mix(fill_opacity).filled()
                 };
                 area.draw(&Rectangle::new(corners, fill))
                     .map_err(draw_error)?;
                 if !violin {
                     outline.draw_box(area, (corners[0], corners[1]), pixel_scale)?;
                 }
+            }
+            if !violin {
+                self.values(mark, &stats.points, reach, 1.0, &place)?;
             }
             // A violin's whiskers have no caps: its outline shows the ends.
             let cap = if violin {
@@ -900,7 +956,8 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
                         .map_err(draw_error)?,
                 }
             }
-            if components.outliers {
+            // Points show the outliers already.
+            if components.outliers && !shown {
                 for &value in &stats.outliers {
                     if window.contains((centre, value)) {
                         let point = to_pixel(centre, value);

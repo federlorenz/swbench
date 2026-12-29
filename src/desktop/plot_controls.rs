@@ -497,6 +497,21 @@ impl Controls {
             columns.matching(numerical),
             &mut self.draft.general.y,
         );
+        if plot_type.takes_units() {
+            optional_picker(
+                ui,
+                picks,
+                "One value per",
+                "Every reading",
+                columns.matching(|_| true),
+                &mut self.draft.general.unit,
+            );
+            ui.weak(
+                "Choose what counts once, such as a household or monitor: the mean of its \
+                 readings in each category and group is taken first. Otherwise every reading \
+                 counts as if it were independent, which makes intervals far too narrow.",
+            );
+        }
     }
 
     /// The shown box or bar plot's categories, to leave out and reorder;
@@ -584,7 +599,7 @@ fn optional_picker(
         .selected_text(caption)
         .show_ui(ui, |ui| {
             let search = super::column_search(ui, label);
-            if search.is_empty() && ui.selectable_label(selected.is_empty(), "None").clicked() {
+            if search.is_empty() && ui.selectable_label(selected.is_empty(), none).clicked() {
                 selected.clear();
             }
             if picks.elsewhere() {
@@ -1177,6 +1192,43 @@ fn map_overlay_controls(ui: &mut egui::Ui, overlays: &mut Vec<MapOverlay>) {
     );
 }
 
+/// The values over boxes and bars, and how many there are.
+fn value_controls(ui: &mut egui::Ui, plot_type: PlotType, components: &mut PlotComponents) {
+    let takes = components.takes_points(plot_type);
+    ui.add_enabled(
+        takes,
+        egui::Checkbox::new(&mut components.show_points, "Show points"),
+    )
+    .on_hover_text(
+        "Draw each value over its box or bar, spread sideways where many are alike, in the \
+         same places each time",
+    )
+    .on_disabled_hover_text(
+        "Points show on boxes, and on unstacked bars that are not sums or counts.",
+    );
+    if takes && components.show_points {
+        ui.horizontal(|ui| {
+            ui.label("Size");
+            ui.add(
+                egui::DragValue::new(&mut components.marker_size)
+                    .range(PlotComponents::MARKER_SIZE),
+            );
+            ui.label("Opacity");
+            ui.add(
+                egui::DragValue::new(&mut components.marker_opacity)
+                    .range(PlotComponents::OPACITY)
+                    .suffix("%"),
+            );
+        });
+    }
+    ui.checkbox(&mut components.show_counts, "Write group sizes")
+        .on_hover_text(
+            "n = 24 under each category: how many values are in it, readings or, with One \
+             value per, households or monitors. With several groups, one number for each in \
+             the legend's order",
+        );
+}
+
 /// Which percentile, where a statistic is one.
 fn percentile_controls(ui: &mut egui::Ui, statistic: BarStatistic, percentile: &mut Percentile) {
     if statistic != BarStatistic::Percentile {
@@ -1411,6 +1463,7 @@ fn components_controls(
                      kernel density estimate) from the lowest to the highest, around a slim \
                      box of the quartiles and median",
                 );
+            value_controls(ui, plot_type, components);
         }
         PlotType::Histogram => {
             choose(
@@ -1631,6 +1684,7 @@ fn components_controls(
             })
             .response
             .on_disabled_hover_text("Error bars show on unstacked bars or points of means.");
+            value_controls(ui, plot_type, components);
         }
     }
     if components.shows_geometric_mean(plot_type) {

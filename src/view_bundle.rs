@@ -269,6 +269,7 @@ mod tests {
                     y: vec![y.into()],
                     rows: Vec::new(),
                     marker: Vec::new(),
+                    unit: Vec::new(),
                     color: Vec::new(),
                 },
             },

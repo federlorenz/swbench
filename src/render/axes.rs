@@ -396,6 +396,8 @@ pub struct AxesDrawing<'a> {
     pub y_ticks: &'a [f64],
     /// The automatic label of a Y tick.
     pub y_tick_label: &'a dyn Fn(f64) -> String,
+    /// What follows it as drawn, such as a group's size; empty for nothing.
+    pub y_tick_note: &'a dyn Fn(f64) -> String,
     /// The bottom-left corner, in axis units, which places the ticks.
     pub corner: (f64, f64),
     pub hide_x_labels: bool,
@@ -426,6 +428,7 @@ impl AxesDrawing<'_> {
             x_ticks: (x_ticks_at, x_tick_labels),
             y_ticks: y_ticks_at,
             y_tick_label,
+            y_tick_note,
             corner: (x_min, y_start),
             hide_x_labels,
             drawn,
@@ -547,7 +550,7 @@ impl AxesDrawing<'_> {
             if let Some(drawn) = drawn {
                 DrawnTicks::add(&mut drawn.borrow_mut().y, &label);
             }
-            let label = style.y_axis.tick_label(&label);
+            let label = style.y_axis.tick_label(&label) + &y_tick_note(*value);
             let at = (x_pixels.start - label_distance, y);
             plot_text::draw(area, &label, &y_text, at).map_err(draw_error)?;
         }
