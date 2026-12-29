@@ -6,15 +6,15 @@ use super::{
     PreparedPlot, PreparedSeries, Scatter, XAxis,
 };
 use crate::render::plot_marks::{
-    bin_edges, error_reach, estimate_decimals, histogram, normalise, spread_points, write_estimate,
-    BoxStats,
+    bin_edges, error_reach, estimate_decimals, histogram, normalise, spread_points,
+    wilson_interval, write_estimate, BoxStats,
 };
 use crate::{
     dataset::Value,
-    line_plot::{Estimate, SeriesData, CATEGORY_SEPARATOR},
+    line_plot::{is_no_answer, Estimate, SeriesData, CATEGORY_SEPARATOR},
     plot_view::{
         BarOrder, BarStatistic, BarStyle, EventSource, HistogramLayout, HistogramView,
-        PlotComponents, PlotType, ScatterFit, ScatterView,
+        PlotComponents, PlotType, RowShare, ScatterFit, ScatterView,
     },
     query::display_view_cell,
     records,
@@ -39,6 +39,7 @@ pub fn geometry(
         }
         PlotType::Histogram => bins(plot, components, panels),
         PlotType::Box => boxes(plot, components, panels),
+        PlotType::Bar if plot.general.counts_rows() => counted_rows(plot, components, panels),
         PlotType::Bar => bars(plot, components, panels),
         PlotType::Estimates => estimates(plot, components, panels),
         PlotType::Map => super::map_marks::geometry(plot, components),
@@ -68,6 +69,7 @@ impl Geometry {
             single_readings: false,
             nonpositive: Nonpositive::default(),
             counts: Vec::new(),
+            beside: None,
         }
     }
 }
@@ -96,6 +98,14 @@ fn estimated(line: &PreparedSeries) -> &[Estimate] {
     }
 }
 
+/// The rows a series of a bar plot counts.
+fn counted(line: &PreparedSeries) -> &[(Value, Vec<u32>)] {
+    match &line.data {
+        SeriesData::Counted(counted) => &counted.categories,
+        _ => &[],
+    }
+}
+
 /// The distinct box or bar categories across every series, in order, or an
 /// estimates plot's in the order the table first has them.
 fn category_values(plot: &PreparedPlot) -> Vec<&Value> {
@@ -108,6 +118,18 @@ fn category_values(plot: &PreparedPlot) -> Vec<&Value> {
             .map(|estimate| &estimate.category)
             .filter(|category| seen.insert(*category))
             .collect();
+    }
+    if plot.general.counts_rows() {
+        let distinct: BTreeSet<&Value> = plot
+            .series
+            .iter()
+            .flat_map(counted)
+            .map(|(category, _)| category)
+            .collect();
+        // Those with an answer first.
+        let mut values: Vec<&Value> = distinct.into_iter().collect();
+        values.sort_by_key(|value| is_no_answer(value));
+        return values;
     }
     let distinct: BTreeSet<&Value> = plot
         .series
@@ -717,7 +739,7 @@ fn boxes(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> 
     let series = &plot.series;
     let categories = Categories::new(plot, components);
     let points = check_points(plot, components, &categories)?;
-    let mut counts = Vec::new();
+    let mut counts: Vec<Vec<String>> = Vec::new();
     let mut marks = Vec::with_capacity(series.len());
     let mut extents = Vec::with_capacity(series.len());
     for line in series {
@@ -759,7 +781,7 @@ fn boxes(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> 
         extents.push((categories.extent(), y));
         marks.push(Marks::Boxes(boxes));
         if components.show_counts {
-            counts.push(count);
+            counts.push(count.iter().map(usize::to_string).collect());
         }
     }
     Ok(Geometry {
@@ -896,6 +918,209 @@ fn estimates(
     })
 }
 
+/// Stack each panel's bars: positive values upwards from zero, and negative
+/// ones downwards.
+fn stack(bars: &mut [Vec<Bar>], panels: &[Panel], categories: usize) {
+    for panel in panels {
+        let mut above = vec![0.0; categories];
+        let mut below = vec![0.0; categories];
+        for &index in &panel.series {
+            for bar in &mut bars[index] {
+                let base = if bar.top >= 0.0 {
+                    &mut above[bar.category]
+                } else {
+                    &mut below[bar.category]
+                };
+                bar.bottom = *base;
+                bar.top += *base;
+                *base = bar.top;
+            }
+        }
+    }
+}
+
+/// How many different ones there are over several lists of numbers below
+/// `total`, each without repeats.
+struct Union {
+    /// The list of lists each number was last met in.
+    met: Vec<u32>,
+    round: u32,
+}
+
+impl Union {
+    fn new(total: u32) -> Self {
+        Self {
+            met: vec![0; total as usize],
+            round: 0,
+        }
+    }
+
+    fn count<'a>(&mut self, lists: impl IntoIterator<Item = &'a Vec<u32>>) -> usize {
+        self.round += 1;
+        let mut count = 0;
+        for &number in lists.into_iter().flatten() {
+            let met = &mut self.met[number as usize];
+            count += usize::from(*met != self.round);
+            *met = self.round;
+        }
+        count
+    }
+}
+
+/// How many rows, or households or the like, each category and group has, or
+/// their share of a whole: those of the category, of the group, or all in
+/// the panel, each counted once and hidden categories included.
+fn counted_rows(
+    plot: &PreparedPlot,
+    components: &PlotComponents,
+    panels: &[Panel],
+) -> Result<Geometry> {
+    let series = &plot.series;
+    let categories = Categories::new(plot, components);
+    let places = categories.names.len();
+    let total = series.iter().find_map(|line| match &line.data {
+        SeriesData::Counted(counted) => Some(counted.total),
+        _ => None,
+    });
+    let mut union_of = Union::new(total.unwrap_or(0));
+    let share = components.row_share;
+
+    // What each drawn category of each series has.
+    let drawn: Vec<Vec<Option<&Vec<u32>>>> = series
+        .iter()
+        .map(|line| {
+            let mut drawn = vec![None; places];
+            for (category, of) in counted(line) {
+                if let Some(place) = categories.index(category) {
+                    drawn[place] = Some(of);
+                }
+            }
+            drawn
+        })
+        .collect();
+    let mut bars: Vec<Vec<Bar>> = series.iter().map(|_| Vec::new()).collect();
+    let mut counts: Vec<Vec<String>> = vec![Vec::new(); series.len()];
+    // Whether some stand in two bars of one category, whose stack would be
+    // higher than their number.
+    let mut repeated = false;
+    for panel in panels {
+        let of_category: Vec<usize> = (0..places)
+            .map(|place| {
+                let lists = || panel.series.iter().filter_map(|&index| drawn[index][place]);
+                let count = union_of.count(lists());
+                repeated |= count < lists().map(Vec::len).sum();
+                count
+            })
+            .collect();
+        let of_panel = union_of.count(
+            panel
+                .series
+                .iter()
+                .flat_map(|&index| counted(&series[index]))
+                .map(|(_, of)| of),
+        );
+        for &index in &panel.series {
+            let of_group = union_of.count(counted(&series[index]).iter().map(|(_, of)| of));
+            // How many of the whole of which its shares are.
+            if share == RowShare::Group {
+                counts[index] = drawn[index]
+                    .iter()
+                    .map(|of| format!("{}/{of_group}", of.map_or(0, Vec::len)))
+                    .collect();
+            }
+            for place in 0..places {
+                let count = drawn[index][place].map_or(0, Vec::len);
+                let whole = match share {
+                    // No bar for none.
+                    RowShare::Count => count,
+                    RowShare::Category => of_category[place],
+                    RowShare::Group => of_group,
+                    RowShare::All => of_panel,
+                };
+                if whole == 0 {
+                    continue;
+                }
+                let top = match share {
+                    RowShare::Count => count as f64,
+                    _ => 100.0 * count as f64 / whole as f64,
+                };
+                let error = components.shows_share_intervals().then(|| {
+                    let (low, high) = wilson_interval(count, whole);
+                    (top - 100.0 * low, 100.0 * high - top)
+                });
+                bars[index].push(Bar {
+                    category: place,
+                    bottom: 0.0,
+                    top,
+                    error,
+                    place: None,
+                    points: Vec::new(),
+                    text: None,
+                });
+            }
+        }
+        // One number for each category, whatever its groups.
+        if let (true, Some(&first)) = (share != RowShare::Group, panel.series.first()) {
+            counts[first] = of_category.iter().map(usize::to_string).collect();
+        }
+    }
+
+    let extent = categories.extent();
+    let mut names = categories.names;
+    if let Some(order) = by_value(&mut bars, places, components.bar_order) {
+        names = order.iter().map(|&old| names[old].clone()).collect();
+        for count in counts.iter_mut().filter(|count| !count.is_empty()) {
+            *count = order.iter().map(|&old| count[old].clone()).collect();
+        }
+    }
+    // Several answers in a cell never stack, even where each has only one.
+    let several = !plot.general.answers_in.is_empty();
+    let beside = match components.stacks_bars() {
+        false => None,
+        true if !share.stacks() => Some(super::Beside::Groups),
+        true if several || repeated => Some(super::Beside::Repeated),
+        true => None,
+    };
+    let stacked = components.stacks_bars() && beside.is_none();
+    if stacked {
+        stack(&mut bars, panels, places);
+    } else {
+        let span = match components.bar_style {
+            BarStyle::Points => 0.6,
+            BarStyle::Bars => 0.8,
+        };
+        share_categories(&mut bars, panels, places, span);
+    }
+    let zero = components.bar_style == BarStyle::Bars;
+    let extents = bars
+        .iter()
+        .map(|bars| {
+            let ends = bars.iter().map(|bar| {
+                let (down, up) = bar.error.unwrap_or((0.0, 0.0));
+                (bar.top - down, bar.top + up)
+            });
+            (
+                extent,
+                union(zero.then_some((0.0, 0.0)).into_iter().chain(ends)),
+            )
+        })
+        .collect();
+    let slots = match stacked {
+        true => vec![(0.0, 0.8); series.len()],
+        false => category_slots(series.len(), panels),
+    };
+    let marks = bars.into_iter().map(Marks::Bars).collect();
+    Ok(Geometry {
+        counts: match components.show_counts {
+            true => counts,
+            false => Vec::new(),
+        },
+        beside,
+        slots,
+        ..Geometry::plain(XAxis::Categories(names), marks, extents, zero)
+    })
+}
+
 /// Bars or points with error bars: a statistic for each shown category,
 /// side by side among a panel's series or stacked, and sorted by value when
 /// the settings ask.
@@ -906,7 +1131,7 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
     let points = check_points(plot, components, &categories)?;
     let mut nonpositive = Nonpositive::default();
     // The values each bar is of, without those a geometric mean leaves out.
-    let mut counts = Vec::new();
+    let mut counts: Vec<Vec<String>> = Vec::new();
     if components.show_counts {
         let positive_only =
             components.statistic == BarStatistic::GeoMean && components.skip_nonpositive;
@@ -920,7 +1145,7 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
                         .count();
                 }
             }
-            counts.push(count);
+            counts.push(count.iter().map(usize::to_string).collect());
         }
     }
     let mut marks = Vec::with_capacity(series.len());
@@ -963,7 +1188,7 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
             .map(|&old| category_names[old].clone())
             .collect();
         for count in &mut counts {
-            *count = order.iter().map(|&old| count[old]).collect();
+            *count = order.iter().map(|&old| count[old].clone()).collect();
         }
     }
     if !stacked {
@@ -975,24 +1200,7 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
         share_categories(&mut bars, panels, category_names.len(), span);
     }
     if stacked {
-        // Positive values stack upwards from zero and negative ones
-        // downwards, in each panel.
-        for panel in panels {
-            let mut above = vec![0.0; category_names.len()];
-            let mut below = vec![0.0; category_names.len()];
-            for &index in &panel.series {
-                for bar in &mut bars[index] {
-                    let base = if bar.top >= 0.0 {
-                        &mut above[bar.category]
-                    } else {
-                        &mut below[bar.category]
-                    };
-                    bar.bottom = *base;
-                    bar.top += *base;
-                    *base = bar.top;
-                }
-            }
-        }
+        stack(&mut bars, panels, category_names.len());
     }
     let zero = components.bar_style == BarStyle::Bars;
     for bars in bars {

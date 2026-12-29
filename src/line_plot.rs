@@ -9,7 +9,7 @@ use crate::{
     records::check_cancelled,
     table_view::{Statistic, TableSettings, WINDOW_START},
 };
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
 use std::{collections::BTreeMap, path::Path};
 
 #[derive(Default)]
@@ -90,7 +90,7 @@ pub fn validate_plot(names: &[String], kinds: &[FieldKind], plot: &PlotSettings)
             None => issues.general.push(format!(
                 "X axis: {column} is unavailable in the current view."
             )),
-            Some(kind) if !plot_type.allows_x(kind) => issues
+            Some(kind) if !plot.general.allows_x(kind) => issues
                 .general
                 .push(format!("X axis: {column} must be {x_expected}.")),
             _ => {}
@@ -198,17 +198,40 @@ pub fn validate_plot(names: &[String], kinds: &[FieldKind], plot: &PlotSettings)
         }
     }
     // Units, such as households, may be named by any kind of value.
+    let counts_rows = plot.general.counts_rows();
     if plot_type.takes_units() {
+        let role = match counts_rows {
+            true => "Count each … once",
+            false => "One value per",
+        };
         match plot.general.unit.as_slice() {
             [] => {}
             [column] if kind(column).is_none() => issues.general.push(format!(
-                "One value per: {column} is unavailable in the current view."
+                "{role}: {column} is unavailable in the current view."
             )),
             [_] => {}
             _ => issues
                 .general
-                .push("One value per: select at most one column.".to_owned()),
+                .push(format!("{role}: select at most one column.")),
         }
+    }
+    if counts_rows {
+        for column in &plot.general.answers_in {
+            if !plot.general.x.contains(column) && !plot.groups.contains(column) {
+                issues.general.push(format!(
+                    "Several answers in: {column} is neither a category nor a grouping column. \
+                     Choose it as one, or clear it here."
+                ));
+            }
+        }
+        for column in &plot.groups {
+            if kind(column).is_none() {
+                issues
+                    .grouping
+                    .push(format!("{column} is unavailable in the current view."));
+            }
+        }
+        return issues;
     }
     // A heatmap colours its cells by its Y columns.
     let values = match plot_type {
@@ -275,6 +298,29 @@ pub enum SeriesData {
     Map(Vec<MapPoint>),
     /// An estimates plot's rows, in table order.
     Estimates(Vec<Estimate>),
+    /// The rows a bar plot counts.
+    Counted(Counted),
+}
+
+/// The rows, or what is to count once such as households, in each category
+/// of a series.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Counted {
+    /// Each category's, as numbers below `total`, in order and each once.
+    /// One can be in several categories, and in several series.
+    pub categories: Vec<(Value, Vec<u32>)>,
+    /// How many there are over the whole plot.
+    pub total: u32,
+    pub left_out: LeftOut,
+}
+
+/// What a plot that counts rows leaves out, over the whole plot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    /// Rows blank in a category, grouping or counted column.
+    pub rows: usize,
+    /// Of what counts once, those without a row that is counted.
+    pub units: usize,
 }
 
 /// An estimate and its interval, from one table row.
@@ -328,6 +374,13 @@ impl SeriesData {
             Self::Estimates(estimates) => estimates
                 .iter()
                 .map(|estimate| size_of::<Estimate>() + estimate.category.memory_bytes())
+                .sum(),
+            Self::Counted(counted) => counted
+                .categories
+                .iter()
+                .map(|(category, of)| {
+                    category.memory_bytes() + size_of::<Vec<u32>>() + of.len() * 4
+                })
                 .sum(),
             Self::Values(values) => values
                 .iter()
@@ -618,6 +671,12 @@ impl LineIdentity {
             (false, false) if self.groups.is_empty() && general.plot_type == PlotType::Map => {
                 parts.push("Readings".into())
             }
+            (false, false) if self.groups.is_empty() && general.counts_rows() => {
+                parts.push(match general.unit() {
+                    Some(unit) => axis_label(unit).into(),
+                    None => "Rows".into(),
+                })
+            }
             (false, false) if self.groups.is_empty() => parts.push(axis_label(&self.y).into()),
             _ => {}
         }
@@ -658,6 +717,9 @@ pub fn prepare_plot(
     }
     if plot.general.plot_type == PlotType::Estimates {
         return prepare_estimates(workspace, revision, table, plot);
+    }
+    if plot.general.counts_rows() {
+        return prepare_counts(workspace, revision, table, plot, &view.selected);
     }
     if plot.general.plot_type != PlotType::Line && !events {
         return prepare_values(workspace, revision, table, plot);
@@ -1127,6 +1189,191 @@ fn row_category(row: &[Value], slots: &[usize], fields: &[String]) -> Option<Val
                 .join(&CATEGORY_SEPARATOR.to_string()),
         )),
     }
+}
+
+/// What a blank answer is called where it is shown.
+pub const NO_ANSWER: &str = "No answer";
+
+/// The rows a bar plot counts, by category and group. A cell of several
+/// answers puts its row under each.
+fn prepare_counts(
+    workspace: &Path,
+    revision: &Revision,
+    table: &TableSettings,
+    plot: &PlotSettings,
+    selected: &[String],
+) -> Result<Vec<PlotSeries>> {
+    let general = &plot.general;
+    let mut fields = Vec::new();
+    let mut include = |name: &str| {
+        if let Some(position) = fields.iter().position(|column| column == name) {
+            return position;
+        }
+        fields.push(name.to_owned());
+        fields.len() - 1
+    };
+    let group_slots: Vec<_> = plot.groups.iter().map(|name| include(name)).collect();
+    let x_slots: Vec<_> = general.x.iter().map(|name| include(name)).collect();
+    // The columns that must have an answer come first.
+    let answers = group_slots
+        .iter()
+        .chain(&x_slots)
+        .max()
+        .map_or(0, |slot| slot + 1);
+    let unit_slot = general.unit().map(|name| include(name));
+    // A table that counts all its rows has no column to read: any will do.
+    if fields.is_empty() {
+        fields.extend(selected.first().cloned());
+    }
+    let several: Vec<bool> = fields
+        .iter()
+        .map(|name| general.answers_in.contains(name))
+        .collect();
+    let mut projection = table.clone();
+    projection.sort = None;
+    projection.fields = Some(fields);
+    let index = ViewIndex::new(workspace, revision, &projection)?;
+
+    type Categories = BTreeMap<Value, Vec<u32>>;
+    let mut groups: BTreeMap<Vec<Value>, Categories> = BTreeMap::new();
+    // Each unit's number, and whether a row of its is counted.
+    let mut units: BTreeMap<Value, u32> = BTreeMap::new();
+    let mut counted: Vec<bool> = Vec::new();
+    let mut rows = 0u32;
+    let mut left_out = LeftOut::default();
+    let mut distinct = std::collections::BTreeSet::new();
+    index.for_each_batch(workspace, revision, |_, batch| {
+        check_cancelled()?;
+        for row in batch {
+            let id = match unit_slot {
+                Some(slot) if row[slot] == Value::Missing => {
+                    left_out.rows += 1;
+                    continue;
+                }
+                Some(slot) => {
+                    let next = u32::try_from(units.len())?;
+                    let id = *units.entry(row[slot].clone()).or_insert(next);
+                    if id == next {
+                        counted.push(false);
+                    }
+                    id
+                }
+                None => {
+                    rows = rows
+                        .checked_add(1)
+                        .context("There are too many rows to count")?;
+                    rows - 1
+                }
+            };
+            // The row as many times over as its answers combine.
+            let mut variants = vec![row];
+            for slot in 0..answers {
+                let cell = &variants[0][slot];
+                let mut values: Vec<Value> = match cell {
+                    Value::Missing => Vec::new(),
+                    Value::Text(text) if several[slot] => general
+                        .answer_separator
+                        .split(text)
+                        .map(|answer| Value::Text(answer.to_owned()))
+                        .collect(),
+                    value => vec![value.clone()],
+                };
+                if values.is_empty() && general.no_answer {
+                    values.push(Value::Text(NO_ANSWER.to_owned()));
+                }
+                variants = match values.as_slice() {
+                    [value] => {
+                        for row in &mut variants {
+                            row[slot] = value.clone();
+                        }
+                        variants
+                    }
+                    values => variants
+                        .iter()
+                        .flat_map(|row| {
+                            values.iter().map(|value| {
+                                let mut row = row.clone();
+                                row[slot] = value.clone();
+                                row
+                            })
+                        })
+                        .collect(),
+                };
+                if variants.is_empty() {
+                    break;
+                }
+            }
+            if variants.is_empty() {
+                left_out.rows += 1;
+                continue;
+            }
+            if let Some(counted) = counted.get_mut(id as usize) {
+                *counted = true;
+            }
+            for row in variants {
+                let Some(category) = row_category(&row, &x_slots, &general.x) else {
+                    continue;
+                };
+                let key: Vec<Value> = group_slots.iter().map(|&slot| row[slot].clone()).collect();
+                if !distinct.contains(&category) {
+                    distinct.insert(category.clone());
+                    ensure!(
+                        distinct.len() <= MAX_HEATMAP_VALUES,
+                        "There are more than {MAX_HEATMAP_VALUES} categories to count rows in. \
+                         Choose a column with fewer values, or aggregate first."
+                    );
+                }
+                let of = groups.entry(key).or_default().entry(category).or_default();
+                if of.last() != Some(&id) {
+                    of.push(id);
+                }
+            }
+        }
+        Ok(())
+    })?;
+    left_out.units = counted.iter().filter(|counted| !**counted).count();
+    let total = match unit_slot {
+        Some(_) => u32::try_from(units.len())?,
+        None => rows,
+    };
+    // Answers first, then the lack of one.
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by_key(|(key, _)| key.iter().filter(|value| is_no_answer(value)).count());
+    Ok(groups
+        .into_iter()
+        .map(|(key, categories)| {
+            let identity = LineIdentity {
+                x: general.x.first().cloned().unwrap_or_default(),
+                y: String::new(),
+                groups: plot.groups.iter().cloned().zip(key).collect(),
+            };
+            let categories = categories
+                .into_iter()
+                .map(|(category, mut of)| {
+                    of.sort_unstable();
+                    of.dedup();
+                    (category, of)
+                })
+                .collect();
+            PlotSeries {
+                bands: Bands::default(),
+                time_x: false,
+                marker_changes: Vec::new(),
+                label: identity.label(general),
+                identity,
+                data: SeriesData::Counted(Counted {
+                    categories,
+                    total,
+                    left_out,
+                }),
+            }
+        })
+        .collect())
+}
+
+/// Whether a category or group is the lack of an answer.
+pub fn is_no_answer(value: &Value) -> bool {
+    matches!(value, Value::Text(text) if text == NO_ANSWER)
 }
 
 /// An estimates plot's rows as the table has them, in its order. Each must
@@ -1611,6 +1858,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: [status.into(), "room".into()].into(),
@@ -1800,6 +2051,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -1936,6 +2191,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -1998,6 +2257,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
@@ -2034,6 +2297,10 @@ mod tests {
                     unit: Vec::new(),
                     low: Vec::new(),
                     high: Vec::new(),
+                    count_rows: false,
+                    answers_in: Vec::new(),
+                    answer_separator: Default::default(),
+                    no_answer: false,
                     color: Vec::new(),
                 },
                 ..PlotSettings::default()
@@ -2147,6 +2414,10 @@ mod tests {
                     unit: Vec::new(),
                     low: Vec::new(),
                     high: Vec::new(),
+                    count_rows: false,
+                    answers_in: Vec::new(),
+                    answer_separator: Default::default(),
+                    no_answer: false,
                     color: Vec::new(),
                 },
                 ..PlotSettings::default()
@@ -2175,6 +2446,10 @@ mod tests {
             unit: Vec::new(),
             low: Vec::new(),
             high: Vec::new(),
+            count_rows: false,
+            answers_in: Vec::new(),
+            answer_separator: Default::default(),
+            no_answer: false,
             color: Vec::new(),
         };
         assert_eq!(identity.label(&general(PlotType::Box)), "pm");
@@ -2249,6 +2524,10 @@ sampling_seconds = 120
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             ..PlotSettings::default()

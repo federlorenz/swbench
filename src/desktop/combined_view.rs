@@ -479,7 +479,10 @@ fn schema_axes(
         title: title.to_owned(),
         plot_type: general.plot_type,
         x,
-        y: general.y.iter().map(unit).collect(),
+        y: match general.counts_rows() {
+            true => vec![plot.components.row_share.axis()],
+            false => general.y.iter().map(unit).collect(),
+        },
     }))
 }
 
@@ -499,9 +502,14 @@ impl Desktop {
             .filter(|(id, _, pane)| *id != 0 && *pane == ViewPane::Table)
             .map(|(id, name, _)| {
                 let plot = doc.table_history(id).and_then(|history| {
-                    let general = history.plot_settings().general;
-                    (!general.x.is_empty() && !general.y.is_empty())
-                        .then(|| (general.plot_type, general.y.join(", ")))
+                    let plot = history.plot_settings();
+                    let general = &plot.general;
+                    let shown = match general.counts_rows() {
+                        true => plot.components.row_share.label().to_owned(),
+                        false => general.y.join(", "),
+                    };
+                    (!general.x.is_empty() && general.is_set())
+                        .then_some((general.plot_type, shown))
                 });
                 (id, name, plot)
             })

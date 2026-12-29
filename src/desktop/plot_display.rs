@@ -409,6 +409,18 @@ impl PlotDisplay {
         }
     }
 
+    /// What `view`'s shown plot leaves out in counting rows, and why its
+    /// bars do not stack as set; `None` while it is not shown or counts none.
+    pub(super) fn counted(
+        &self,
+        view: u64,
+    ) -> Option<(crate::line_plot::LeftOut, Option<crate::render::Beside>)> {
+        match (&self.key, &self.data) {
+            (Some(key), Some(data)) if key.view == view => data.counted(),
+            _ => None,
+        }
+    }
+
     /// The legend's series of `view`'s shown plot, in their automatic order,
     /// with the colour each takes from `palette`; empty while it is not
     /// shown.

@@ -38,7 +38,7 @@ fn drawing(document: &Document, name: &str) -> Result<Drawing> {
         return Ok(Drawing::Figure);
     }
     match document.saved_table(name) {
-        Some(history) if history.plot_settings().general.y.is_empty() => {
+        Some(history) if !history.plot_settings().general.is_set() => {
             Ok(Drawing::Nothing("it has no plot"))
         }
         Some(_) => Ok(Drawing::Plot),

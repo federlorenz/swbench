@@ -482,6 +482,10 @@ fn calculations_on_measurements_give_a_value_per_reading() -> anyhow::Result<()>
             unit: Vec::new(),
             low: Vec::new(),
             high: Vec::new(),
+            count_rows: false,
+            answers_in: Vec::new(),
+            answer_separator: Default::default(),
+            no_answer: false,
             color: Vec::new(),
         },
         ..PlotSettings::default()

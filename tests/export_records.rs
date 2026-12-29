@@ -308,6 +308,41 @@ fn a_plot_says_what_it_leaves_out() {
             "At or below zero on a log axis, so not drawn: 3 rows in m_pm",
         ],
     );
+    // Counted rows say of what a share is.
+    for edit in [
+        plot(PlotEdit::General {
+            settings: PlotGeneral {
+                plot_type: PlotType::Bar,
+                x: vec!["site".into()],
+                count_rows: true,
+                answers_in: vec!["site".into()],
+                unit: vec!["m_pm".into()],
+                no_answer: true,
+                ..PlotGeneral::default()
+            },
+        }),
+        plot(PlotEdit::Components {
+            settings: Box::new(PlotComponents {
+                row_share: sensor_workbench::plot_view::RowShare::Group,
+                error_bars: sensor_workbench::plot_view::ErrorBars::Ci95,
+                ..PlotComponents::default()
+            }),
+        }),
+    ] {
+        history.push(edit).unwrap();
+    }
+    has(
+        &of(&history),
+        &[
+            "Categories: site",
+            "Each m_pm counts once in each category and group",
+            "Bars show the percentage of those counted in each group",
+            "Error bars: 95% confidence interval (Wilson's)",
+            "Several answers in site, separated by spaces: a row counts under each",
+            "Blanks are shown as No answer",
+            "Blank, so not drawn: 1 row in m_pm",
+        ],
+    );
 }
 
 /// The demo project's monitors, as its links and a filter on the villages

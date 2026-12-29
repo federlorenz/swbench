@@ -76,7 +76,7 @@ pub fn prepare_part_with(
         let table = history.settings()?;
         let settings = history.plot_settings();
         let general = &settings.general;
-        if general.x.is_empty() || general.y.is_empty() {
+        if general.x.is_empty() || !general.is_set() {
             anyhow::bail!("“{}” has no plot yet.", part.title);
         }
         let Some(plot) = plot(&table, &settings)? else {
@@ -237,18 +237,21 @@ pub fn part_axes(part: &PreparedPart, title: &str) -> PartAxes {
         title: title.to_owned(),
         plot_type: general.plot_type,
         x,
-        y: general
-            .y
-            .iter()
-            .cloned()
-            .zip(
-                part.plot
-                    .y_units
-                    .iter()
-                    .cloned()
-                    .chain(std::iter::repeat(None)),
-            )
-            .collect(),
+        y: match general.counts_rows() {
+            true => vec![part.settings.components.row_share.axis()],
+            false => general
+                .y
+                .iter()
+                .cloned()
+                .zip(
+                    part.plot
+                        .y_units
+                        .iter()
+                        .cloned()
+                        .chain(std::iter::repeat(None)),
+                )
+                .collect(),
+        },
     }
 }
 

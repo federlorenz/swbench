@@ -554,7 +554,7 @@ pub(super) fn check_button(ui: &mut egui::Ui) -> bool {
 }
 
 fn plots(history: &TableHistory) -> bool {
-    !history.plot_settings().general.y.is_empty()
+    history.plot_settings().general.is_set()
 }
 
 /// `visits, with households linked in`.

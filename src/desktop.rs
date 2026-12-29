@@ -1358,7 +1358,7 @@ impl Desktop {
             None => doc.load_view(view).map(|id| {
                 let plotted = doc
                     .table_history(id)
-                    .is_some_and(|history| !history.plot_settings().general.y.is_empty());
+                    .is_some_and(|history| history.plot_settings().general.is_set());
                 if plotted {
                     self.open.view_displays.insert(id, ViewDisplay::Plot);
                 }

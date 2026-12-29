@@ -344,6 +344,37 @@ demo's views or how plots are drawn, draw them again with
      - **Order** → **By value, rising** or **falling** sorts the categories
        by their mean value across the groups, after the statistic;
        categories without values go last.
+   - **How many rows** (bar plots, under **General**) counts table rows
+     rather than showing a column's values, such as how many households use
+     each fuel. It needs no Y column, and the categories and groups can be
+     of any type. Under **Components**, **Show** gives the count, or the
+     share in percent of the category, of the group, or of everything in the
+     panel. For the share of each arm's households using each fuel, put the
+     fuels along X, group by arm, and show the share of each group.
+     - **Count each … once** counts households, or whatever the column names,
+       rather than rows: a household visited three times counts once in each
+       category and group, and once in each total. Rows blank in that column
+       are left out.
+     - **Several answers in** names a text category or grouping column whose
+       cells hold more than one answer, such as `firewood lpg`, which then
+       counts under both. Choose what separates them: spaces for ODK's own
+       values, semicolons for its labels. The shares are of the rows or
+       households that answered, so they can add up to more than 100%.
+     - Rows blank in a category or grouping column are left out of the counts
+       and of the totals, and **Components** says how many. **Show blanks as
+       “No answer”** gives them a bar, after the others, and counts them in
+       the totals.
+     - **Stack groups** stacks counts, shares of a category and shares of
+       everything. Bars stand side by side where a stack would mean nothing:
+       for the shares of each group, for a column of several answers, and
+       where the same household counts in several bars of a category.
+     - **95% intervals** are Wilson's, on shares side by side. They take what
+       is counted as independent, so count households rather than visits.
+     - **Write group sizes** writes how many each category has, each once over
+       its groups. With shares of each group it writes how many of each
+       group's, such as `n = 12/22, 13/28` in the legend's order.
+     - Hiding a category changes no share: it still counts in the totals. To
+       leave rows out of the totals, use **Filters**.
    - **Estimates** draws estimates with their own intervals, one table row
      each: a forest plot. Choose the text, number or datetime columns that
      name the rows, the column of estimates, and the columns of **Interval

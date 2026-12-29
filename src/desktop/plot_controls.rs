@@ -14,11 +14,11 @@ use crate::{
     map_background::MapBackground,
     map_overlay::MapOverlay,
     plot_view::{
-        heatmap_axis, interval_of, numerical, BarOrder, BarStatistic, BarStyle, ErrorBand,
-        ErrorBars, EventSettings, EventSource, HistogramBasis, HistogramLayout, HistogramScale,
-        HistogramView, LegendPosition, LineStyle, MapMarks, NoEffect, PairSummary, PlotAxes,
-        PlotComponents, PlotEdit, PlotLegend, PlotReferences, PlotSettings, PlotType, PlotVisual,
-        ReferenceAxis, ReferenceLine, ScatterFit, ScatterView,
+        heatmap_axis, interval_of, numerical, AnswerSeparator, BarOrder, BarStatistic, BarStyle,
+        ErrorBand, ErrorBars, EventSettings, EventSource, HistogramBasis, HistogramLayout,
+        HistogramScale, HistogramView, LegendPosition, LineStyle, MapMarks, NoEffect, PairSummary,
+        PlotAxes, PlotComponents, PlotEdit, PlotGeneral, PlotLegend, PlotReferences, PlotSettings,
+        PlotType, PlotVisual, ReferenceAxis, ReferenceLine, RowShare, ScatterFit, ScatterView,
     },
     table_view::{Percentile, TableEdit},
 };
@@ -326,7 +326,8 @@ impl Controls {
         let plot_type = self.draft.general.plot_type;
         if plot_type != before {
             // Keep only the X columns the new plot type accepts.
-            let allowed: Vec<_> = columns.matching(|kind| plot_type.allows_x(kind)).fields;
+            let general = self.draft.general.clone();
+            let allowed: Vec<_> = columns.matching(|kind| general.allows_x(kind)).fields;
             let x = &mut self.draft.general.x;
             x.retain(|field| allowed.contains(&field));
             x.truncate(*plot_type.x_columns().end());
@@ -460,6 +461,9 @@ impl Controls {
             | PlotType::Estimates
             | PlotType::Map => {}
             PlotType::Box | PlotType::Bar => {
+                if plot_type == PlotType::Bar && self.bars_of_rows(ui, columns, picks) {
+                    return;
+                }
                 multi_picker(
                     ui,
                     picks,
@@ -518,6 +522,100 @@ impl Controls {
                  counts as if it were independent, which makes intervals far too narrow.",
             );
         }
+    }
+
+    /// Whether a bar plot shows values of its Y columns or how many rows
+    /// there are, and the choices for rows; true where it counts them.
+    fn bars_of_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        columns: &Columns<'_>,
+        picks: &mut Picks<'_>,
+    ) -> bool {
+        let groups = &self.draft.groups;
+        let general = &mut self.draft.general;
+        let before = general.count_rows;
+        ui.label("Bars show");
+        ui.horizontal_wrapped(|ui| {
+            ui.radio_value(&mut general.count_rows, false, "Values of a column");
+            ui.radio_value(&mut general.count_rows, true, "How many rows")
+                .on_hover_text(
+                    "Counts and shares, such as the share of households using each fuel, from \
+                     text answers or any other column",
+                );
+        });
+        if general.count_rows != before {
+            match general.count_rows {
+                true => general.y.clear(),
+                false => {
+                    let allowed = columns
+                        .matching(|kind| general.plot_type.allows_x(kind))
+                        .fields;
+                    general.x.retain(|field| allowed.contains(&field));
+                }
+            }
+        }
+        if !general.count_rows {
+            return false;
+        }
+        multi_picker(
+            ui,
+            picks,
+            "Categories (X axis)",
+            columns.matching(|_| true),
+            &mut general.x,
+        );
+        optional_picker(
+            ui,
+            picks,
+            "Count each … once",
+            "Every row",
+            columns.matching(|_| true),
+            &mut general.unit,
+        );
+        ui.weak(
+            "Choose what counts once in each category and group, such as a household visited \
+             several times. Otherwise each row counts.",
+        );
+        // Only a category or a grouping column can hold them.
+        let answers = Choices::only(
+            columns
+                .matching(|kind| kind == FieldKind::Text)
+                .fields
+                .into_iter()
+                .filter(|field| general.x.contains(field) || groups.contains(*field)),
+        );
+        if !answers.fields.is_empty() || !general.answers_in.is_empty() {
+            optional_picker(
+                ui,
+                &mut Picks::default(),
+                "Several answers in",
+                "No column",
+                answers,
+                &mut general.answers_in,
+            );
+            if !general.answers_in.is_empty() {
+                choose(
+                    ui,
+                    "Separated by",
+                    &mut general.answer_separator,
+                    AnswerSeparator::ALL,
+                    AnswerSeparator::label,
+                );
+                ui.weak(
+                    "A cell such as firewood lpg counts under both, so the bars of a category \
+                     can add up to more than its rows, and stand side by side. ODK's own values \
+                     are separated by spaces, and its labels by semicolons.",
+                );
+            }
+        }
+        ui.checkbox(&mut general.no_answer, "Show blanks as “No answer”")
+            .on_hover_text(
+                "Rows blank in a category or grouping column get a bar of their own, and count \
+                 in the shares. Unticked, they are left out of both, and Components says how \
+                 many.",
+            );
+        true
     }
 
     /// The columns of an estimates plot. Choosing the estimate finds its
@@ -1254,6 +1352,114 @@ fn map_overlay_controls(ui: &mut egui::Ui, overlays: &mut Vec<MapOverlay>) {
          (WGS 84), drawn beneath the readings. The shapes are kept in the view, so it \
          draws the same after the file moves.",
     );
+}
+
+/// What a plot that counts rows leaves out, and why its bars do not stack.
+fn counted_notes(
+    general: &PlotGeneral,
+    left_out: crate::line_plot::LeftOut,
+    beside: Option<crate::render::Beside>,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    let unit = general.unit().map(|unit| heading(unit));
+    if left_out.rows > 0 {
+        let mut note = match left_out.rows {
+            1 => "1 row is left out".to_owned(),
+            rows => format!("{rows} rows are left out"),
+        };
+        note += ": blank in a category, grouping or counted column.";
+        if let (Some(unit), units @ 1..) = (unit, left_out.units) {
+            note += &format!(" {units} of {unit} have no other row.");
+        }
+        notes.push(note);
+    }
+    match beside {
+        None => {}
+        Some(crate::render::Beside::Groups) => notes.push(
+            "Bars stand side by side: each group's shares have a whole of their own.".to_owned(),
+        ),
+        Some(crate::render::Beside::Repeated) => notes.push(format!(
+            "Bars stand side by side: the same {} can count in several bars of a category, so a \
+             stack would be higher than their number.",
+            unit.unwrap_or("row")
+        )),
+    }
+    notes
+}
+
+/// The choices of a bar plot that counts rows.
+fn row_controls(ui: &mut egui::Ui, components: &mut PlotComponents, general: &PlotGeneral) {
+    choose(
+        ui,
+        "Show",
+        &mut components.row_share,
+        RowShare::ALL,
+        RowShare::label,
+    );
+    ui.weak(match components.row_share {
+        RowShare::Count => "How many there are.",
+        RowShare::Category => "In percent of those in the category: 100% over its groups.",
+        RowShare::Group => "In percent of those in the group: 100% over the categories.",
+        RowShare::All => "In percent of all in the plot, or in the panel.",
+    });
+    if components.row_share != RowShare::Count && !general.answers_in.is_empty() {
+        ui.weak("With several answers they can add up to more.");
+    }
+    choose(
+        ui,
+        "Style",
+        &mut components.bar_style,
+        BarStyle::ALL,
+        BarStyle::label,
+    );
+    ui.checkbox(&mut components.horizontal, "Horizontal")
+        .on_hover_text("Categories down the Y axis and values along X.");
+    choose(
+        ui,
+        "Order",
+        &mut components.bar_order,
+        BarOrder::ALL,
+        BarOrder::label,
+    );
+    let stacks = components.bar_style == BarStyle::Bars
+        && components.row_share.stacks()
+        && general.answers_in.is_empty();
+    ui.add_enabled(
+        stacks,
+        egui::Checkbox::new(&mut components.stacked_bars, "Stack groups"),
+    )
+    .on_disabled_hover_text(
+        "Points, shares of each group and columns of several answers stand side by side.",
+    );
+    let shares = components.row_share != RowShare::Count;
+    let mut intervals = components.error_bars == ErrorBars::Ci95;
+    let stacked = components.stacks_rows() && stacks;
+    if ui
+        .add_enabled(
+            shares && !stacked,
+            egui::Checkbox::new(&mut intervals, "95% intervals"),
+        )
+        .on_hover_text("Wilson's confidence interval of each share, which stays within 0 to 100%")
+        .on_disabled_hover_text("Intervals show on shares side by side.")
+        .changed()
+    {
+        components.error_bars = match intervals {
+            true => ErrorBars::Ci95,
+            false => ErrorBars::None,
+        };
+    }
+    if shares && !stacked && intervals && general.unit.is_empty() {
+        ui.weak(
+            "Intervals take each row as independent. Where households have several rows, set \
+             Count each … once under General.",
+        );
+    }
+    ui.checkbox(&mut components.show_counts, "Write group sizes")
+        .on_hover_text(
+            "n = 24 under each category: how many there are in it, each once, over all groups. \
+             Shares of each group say how many of the group's, such as n = 12/22, 13/28 in the \
+             legend's order",
+        );
 }
 
 /// The values over boxes and bars, and how many there are.
@@ -2165,6 +2371,12 @@ impl Desktop {
                     }
                 }
             });
+        let counted = display
+            .counted(view)
+            .filter(|_| controls.applied.general.counts_rows())
+            .map_or_else(Vec::new, |(left_out, beside)| {
+                counted_notes(&controls.applied.general, left_out, beside)
+            });
         let plot_issues = state
             .selected_columns(revision)
             .ok()
@@ -2229,7 +2441,7 @@ impl Desktop {
             }
         }
         let note = |section: Section| match section {
-            General if !controls.applied.general.y.is_empty() => {
+            General if controls.applied.general.is_set() => {
                 Some(controls.applied.general.plot_type.label().to_owned())
             }
             Grouping if !controls.applied.groups.is_empty() => Some(
@@ -2421,11 +2633,15 @@ impl Desktop {
                         let plot_type = controls.applied.general.plot_type;
                         ui.label(format!("{} plot", plot_type.label()));
                         let components = &mut controls.draft.components;
-                        components_controls(ui, plot_type, components, &mut tiles);
+                        if controls.draft.general.counts_rows() {
+                            row_controls(ui, components, &controls.draft.general);
+                        } else {
+                            components_controls(ui, plot_type, components, &mut tiles);
+                        }
                         if let Some(problem) = &band_problem {
                             ui.colored_label(ui.visuals().warn_fg_color, problem);
                         }
-                        if let Some(note) = &nonpositive {
+                        for note in nonpositive.iter().chain(&counted) {
                             ui.colored_label(ui.visuals().warn_fg_color, note);
                         }
                         let valid = components.validate();
