@@ -395,7 +395,13 @@ impl ExportRecord {
             out.add(indent, line);
         }
         let mut fields: Vec<&String> = Vec::new();
-        for field in general.x.iter().chain(&general.rows).chain(&general.y) {
+        for field in general
+            .x
+            .iter()
+            .chain(&general.rows)
+            .chain(&general.y)
+            .chain(general.unit())
+        {
             if !fields.contains(&field) {
                 fields.push(field);
             }
@@ -1325,6 +1331,12 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
         .collect();
     columns("Grouped by", &groups);
     columns("Panels by", &panels);
+    if let Some(unit) = general.unit() {
+        lines.push(format!(
+            "One value per {}: the mean of its readings in each category and group",
+            listed(std::slice::from_ref(unit))
+        ));
+    }
     let statistic = |shown: ShownStatistic| shown.label().to_lowercase();
     match plot_type {
         PlotType::Line => {
@@ -1346,7 +1358,7 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
                 "{shape} from the first to the third quartile, with whiskers to the furthest \
                  values within 1.5 times the interquartile range"
             ));
-            if !components.outliers {
+            if !components.outliers && !components.show_points {
                 lines.push("Values beyond the whiskers are not shown".into());
             }
         }
@@ -1488,6 +1500,12 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
                 lines.push(format!("Background: {credit}"));
             }
         }
+    }
+    if components.draws_points(plot_type) {
+        lines.push("Each value is drawn as a point, spread sideways where many are alike".into());
+    }
+    if components.show_counts && matches!(plot_type, PlotType::Box | PlotType::Bar) {
+        lines.push("n: how many values each box or bar is of".into());
     }
     if components.shows_geometric_mean(plot_type) {
         lines.push(

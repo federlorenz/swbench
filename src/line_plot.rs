@@ -35,6 +35,7 @@ pub fn untimed_plot(revision: &Revision, plot: &PlotSettings) -> Option<&'static
         .chain(&general.y)
         .chain(&general.rows)
         .chain(&general.marker)
+        .chain(general.unit())
         .any(|field| matches!(field.as_str(), "timestamp" | "timestamp_utc" | ELAPSED));
     let untimed = !revision.sources.is_empty()
         && revision
@@ -161,6 +162,19 @@ pub fn validate_plot(names: &[String], kinds: &[FieldKind], plot: &PlotSettings)
             _ => issues
                 .general
                 .push("Marker column: select at most one column.".to_owned()),
+        }
+    }
+    // Units, such as households, may be named by any kind of value.
+    if plot_type.takes_units() {
+        match plot.general.unit.as_slice() {
+            [] => {}
+            [column] if kind(column).is_none() => issues.general.push(format!(
+                "One value per: {column} is unavailable in the current view."
+            )),
+            [_] => {}
+            _ => issues
+                .general
+                .push("One value per: select at most one column.".to_owned()),
         }
     }
     // A heatmap colours its cells by its Y columns.
@@ -1066,6 +1080,7 @@ fn prepare_values(
     let row_slot = heatmap
         .then(|| plot.general.rows.first().map(|name| include(name)))
         .flatten();
+    let unit_slot = plot.general.unit().map(|name| include(name));
     let mut projection = table.clone();
     projection.sort = None;
     projection.fields = Some(fields);
@@ -1079,6 +1094,9 @@ fn prepare_values(
     type Categories = BTreeMap<Value, Vec<f64>>;
     let mut points: BTreeMap<Vec<Value>, Vec<Points>> = BTreeMap::new();
     let mut values: BTreeMap<Vec<Value>, Vec<Categories>> = BTreeMap::new();
+    // Each unit's sum and count of readings in each category.
+    type Units = BTreeMap<(Value, Value), (f64, u64)>;
+    let mut units: BTreeMap<Vec<Value>, Vec<Units>> = BTreeMap::new();
     type Cells = BTreeMap<(Value, Value), Vec<f64>>;
     let mut cells: BTreeMap<Vec<Value>, Vec<Cells>> = BTreeMap::new();
     index.for_each_batch(workspace, revision, |_, batch| {
@@ -1138,6 +1156,25 @@ fn prepare_values(
                         )
                     }
                 };
+                if let Some(unit_slot) = unit_slot {
+                    // A reading of no known unit is left out.
+                    if row[unit_slot] == Value::Missing {
+                        continue;
+                    }
+                    let series = units
+                        .entry(key)
+                        .or_insert_with(|| vec![Units::new(); y_slots.len()]);
+                    for (y_index, &y_slot) in y_slots.iter().enumerate() {
+                        if let Some(y) = number(&row[y_slot]) {
+                            let (sum, count) = series[y_index]
+                                .entry((category.clone(), row[unit_slot].clone()))
+                                .or_default();
+                            *sum += y;
+                            *count += 1;
+                        }
+                    }
+                    continue;
+                }
                 let series = values
                     .entry(key)
                     .or_insert_with(|| vec![Categories::new(); pairs]);
@@ -1150,6 +1187,21 @@ fn prepare_values(
         }
         Ok(())
     })?;
+
+    // Each unit counts once: the mean of its readings in a category.
+    for (key, series) in units {
+        let categories = series.into_iter().map(|units| {
+            let mut categories = Categories::new();
+            for ((category, _), (sum, count)) in units {
+                categories
+                    .entry(category)
+                    .or_default()
+                    .push(sum / count as f64);
+            }
+            categories
+        });
+        values.insert(key, categories.collect());
+    }
 
     // Heatmap axes: the distinct values across every series and panel.
     for (axis, field, pick) in [
@@ -1401,6 +1453,7 @@ mod tests {
                 y: vec![pm.into()],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: [status.into(), "room".into()].into(),
@@ -1587,6 +1640,7 @@ mod tests {
                 y: vec![format!("{pm}_mean")],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -1720,6 +1774,7 @@ mod tests {
                 y: vec![format!("{pm}_mean")],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -1779,6 +1834,7 @@ mod tests {
                 y: vec![y.into()],
                 rows: vec![rows.into()],
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
@@ -1812,6 +1868,7 @@ mod tests {
                     y: vec![pm.into()],
                     rows: Vec::new(),
                     marker: Vec::new(),
+                    unit: Vec::new(),
                     color: Vec::new(),
                 },
                 ..PlotSettings::default()
@@ -1876,6 +1933,16 @@ mod tests {
         // A heatmap needs one row column of a kind it can show.
         let view = view_columns(&revision, &table);
         let kinds = table_field_kinds(&revision, &table, &view.selected)?;
+        // One value per: at most one column, of the view, where it applies.
+        let mut boxes = heatmap("room", "weekday", &mean, &[]);
+        boxes.general.plot_type = PlotType::Box;
+        let mut wrong = |unit: &[&str]| {
+            boxes.general.unit = unit.iter().map(|name| name.to_string()).collect();
+            let issues = validate_plot(&view.selected, &kinds, &boxes).general;
+            issues.iter().any(|issue| issue.contains("One value per"))
+        };
+        assert!(!wrong(&[]) && !wrong(&["weekday"]));
+        assert!(wrong(&["nowhere"]) && wrong(&["weekday", "room"]));
         let mut no_rows = heatmap("hour_of_day", "weekday", &mean, &[]);
         no_rows.general.rows.clear();
         let issues = validate_plot(&view.selected, &kinds, &no_rows);
@@ -1912,6 +1979,7 @@ mod tests {
                     y: vec!["pm".into()],
                     rows: Vec::new(),
                     marker: Vec::new(),
+                    unit: Vec::new(),
                     color: Vec::new(),
                 },
                 ..PlotSettings::default()
@@ -1937,6 +2005,7 @@ mod tests {
             y: vec!["pm".into()],
             rows: Vec::new(),
             marker: Vec::new(),
+            unit: Vec::new(),
             color: Vec::new(),
         };
         assert_eq!(identity.label(&general(PlotType::Box)), "pm");
@@ -2008,6 +2077,7 @@ sampling_seconds = 120
                 y: vec!["test_inferred".into(), "test_configured".into()],
                 rows: Vec::new(),
                 marker: Vec::new(),
+                unit: Vec::new(),
                 color: Vec::new(),
             },
             ..PlotSettings::default()

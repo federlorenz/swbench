@@ -1,6 +1,6 @@
 """The readings, tables and expected values that tests/linked_statistics.rs
 and src/render/reference_marks.rs check: calculated columns, matched readings,
-links between datasets, and the marks of line, paired, events and map plots.
+links between datasets, and what each type of plot draws.
 
 Everything is worked out here from the readings with NumPy, SciPy and pandas,
 row by row, following the rules in the reference and using none of the app's
@@ -8,7 +8,7 @@ code:
 
     python make.py
 
-needs numpy, scipy and pandas. The readings are seeded, so another run gives
+needs numpy, scipy, pandas and matplotlib. The readings are seeded, so another run gives
 the same files.
 """
 
@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from matplotlib import cbook
 from scipy import stats
 
 HERE = Path(__file__).resolve().parent
@@ -525,7 +526,7 @@ PLOTS = []
 
 def plot(name, marks, plot_type, x, y, group=(), before=(), **settings):
     general = {"plot_type": plot_type, "x": [x] if x else [], "y": [y]}
-    general |= {key: settings.pop(key) for key in ("rows", "marker", "color") if key in settings}
+    general |= {key: settings.pop(key) for key in ("rows", "marker", "unit", "color") if key in settings}
     steps = [
         *before,
         {"operation": "plot", "edit": {"section": "general", "settings": general}},
@@ -743,10 +744,67 @@ def bars():
              **({"skip_nonpositive": True} if skip else {}), **({"percentile": level} if level != 95 else {}))
 
 
+def box(values):
+    """What Matplotlib's boxplot draws: the box, whiskers, mean and the rest."""
+    of = cbook.boxplot_stats(values)[0]
+    return [float(of[key]) for key in ("whislo", "q1", "med", "q3", "whishi", "mean")], sorted(map(float, of["fliers"]))
+
+
+def units():
+    """Boxes, bars and a histogram of one mean per household or activity,
+    with the values drawn over them and how many there are."""
+    def values(row_is_in, column, unit):
+        """The readings of a box, or the mean of each unit's, in order."""
+        rows = [row for row in READING if row_is_in(row) and not blank(row[column])]
+        if unit is None:
+            return sorted(row[column] for row in rows)
+        readings = {}
+        for row in rows:
+            if not blank(row[unit]) and row[unit] != "":
+                readings.setdefault(row[unit], []).append(row[column])
+        return sorted(math.fsum(of) / len(of) for of in readings.values())
+
+    homes = sorted({row["home"] for row in READING})
+    shown_values = {"show_points": True, "show_counts": True}
+    for name, unit in (("box_every", None), ("box_activity", "m_flag"), ("box_elapsed", "elapsed")):
+        series = []
+        for place in PLACES:
+            of_home = [values(lambda row: row["place"] == place and row["home"] == home, "m_pm", unit) for home in homes]
+            series.append({"boxes": [[i, *box(of), of] for i, of in enumerate(of_home) if of], "counts": [len(of) for of in of_home]})
+        plot(name, series, "box", "home", "m_pm", ["place"], unit=[unit] if unit else [], **shown_values)
+
+    by_place = [values(lambda row: row["place"] == place, "m_pm", "home") for place in PLACES]
+    drawn = []
+    for i, of in enumerate(by_place):
+        value, ends = around(of, "mean", "ci")
+        drawn.append([i, value, [value - ends[0], ends[1] - value], of])
+    plot("bar_household", [{"bars": drawn, "counts": [len(of) for of in by_place]}], "bar", "place", "m_pm", unit=["home"],
+         statistic="mean", error_bars="ci95", **shown_values)
+
+    # Sorted by value, a geometric mean of the units whose mean is above zero.
+    drawn = []
+    for home in homes:
+        of = values(lambda row: row["home"] == home, "m_co", "elapsed")
+        above = [value for value in of if value > 0]
+        value, ends = around(above, "geo_mean", "ci")
+        drawn.append([value, [value - ends[0], ends[1] - value], of, len(above)])
+    assert any(row[3] < len(row[2]) for row in drawn)
+    drawn.sort(key=lambda row: -row[0])
+    assert drawn != sorted(drawn, key=lambda row: row[0])
+    plot("bar_sorted", [{"bars": [[i, *row[:3]] for i, row in enumerate(drawn)], "counts": [row[3] for row in drawn]}], "bar", "home", "m_co",
+         unit=["elapsed"], statistic="geo_mean", skip_nonpositive=True, error_bars="ci95", bar_order="falling", **shown_values)
+
+    of_places = [values(lambda row: row["place"] == place, "m_pm", "elapsed") for place in PLACES]
+    edges = np.histogram_bin_edges(np.concatenate(of_places), 20)
+    plot("histogram_elapsed", [[[0, int(n)] for n in np.histogram(of, edges)[0]] for of in of_places], "histogram", None, "m_pm", ["place"],
+         unit=["elapsed"], bins=20)
+
+
 lines()
 bars()
 pairs()
 events()
 maps()
+units()
 (HERE / "plots.json").write_text(json.dumps(PLOTS) + "\n", newline="\n")
 print(len(CASES), "tables,", sum(case["stops"] for case in CASES), "of them refused, and", len(PLOTS), "plots")

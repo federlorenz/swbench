@@ -344,6 +344,32 @@ demo's views or how plots are drawn, draw them again with
      - **Order** → **By value, rising** or **falling** sorts the categories
        by their mean value across the groups, after the statistic;
        categories without values go last.
+   - **One value per** (box, bar and histogram plots, under **General**)
+     makes each household, monitor or visit count once: choose the column
+     that names them, and the plot takes the mean of each one's readings in
+     each category and group first. The box, bar, error bar, bins and group
+     sizes are then of those means. Without it every reading counts as if it
+     were independent: a thousand readings from eight households give an
+     interval for a thousand, far narrower than eight households can support.
+     A bar of a single one has no error bar. Readings where the column is
+     blank are left out. The first step is
+     always a mean; for another statistic, such as each household's 95th
+     percentile, use **Aggregate** first and plot its column.
+   - **Show points** (box and bar plots, under **Components**) draws each
+     value over its box or bar. Points spread sideways by how many values lie
+     near them (the shape **Violins** draws, following a van der Corput
+     sequence), so they stay apart and land in the same places in every
+     drawing and export. The fill behind them is paler, a box's outliers are
+     not drawn twice, and **Size** and **Opacity** are the points' own unless
+     **Style** gives the series a marker. On a log axis values at or below
+     zero have no point. Points show on boxes, violins and bars side by side,
+     not on stacked bars, sums or counts. At most 20,000 are drawn; past that
+     the plot says so and suggests **One value per** or **Violins**.
+   - **Write group sizes** writes how many values each box or bar is of under
+     its category, as `n = 24`, or after its name on horizontal bars. With
+     several groups there is one number for each in the legend's order, such
+     as `n = 12, 9`, and 0 where a group has none. Values a geometric mean
+     leaves out are not counted.
    - **Histogram** counts each Y column's readings in equal bins (20 by
      default) shared by every group and panel, overlaid, stacked or as steps,
      as counts, percentages or densities. **Share of** sets what percentages

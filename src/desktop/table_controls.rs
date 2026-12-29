@@ -3614,6 +3614,7 @@ mod tests {
                     y: vec![pm.into()],
                     rows: Vec::new(),
                     marker: Vec::new(),
+                    unit: Vec::new(),
                     color: Vec::new(),
                 },
             },

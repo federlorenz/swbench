@@ -66,6 +66,12 @@ impl PlotType {
         }
     }
 
+    /// Whether each unit, such as a household, can count once in the plot
+    /// rather than each of its readings.
+    pub fn takes_units(self) -> bool {
+        matches!(self, Self::Box | Self::Bar | Self::Histogram)
+    }
+
     /// Whether X takes categories, which show in full without limits.
     pub fn categorical_x(self) -> bool {
         matches!(self, Self::Box | Self::Bar | Self::Heatmap | Self::Paired)
@@ -427,6 +433,13 @@ pub struct PlotComponents {
     /// Draw each box as a violin: the shape of its readings' distribution,
     /// a kernel density estimate, around a slim box.
     pub violin: bool,
+    /// Draw each value over its box or bar, spread sideways where there are
+    /// many alike.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub show_points: bool,
+    /// Write how many values each box or bar is of, under its category.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub show_counts: bool,
     /// Shaded band around each line.
     pub band: ErrorBand,
     /// Band opacity, in percent.
@@ -506,6 +519,8 @@ impl Default for PlotComponents {
             outliers: true,
             means: false,
             violin: false,
+            show_points: false,
+            show_counts: false,
             band: ErrorBand::default(),
             band_opacity: 20,
             hide_isolated: false,
@@ -586,6 +601,25 @@ impl PlotComponents {
     /// bars.
     pub fn takes_error_bars(&self) -> bool {
         matches!(self.statistic, BarStatistic::Mean | BarStatistic::GeoMean) && !self.stacks_bars()
+    }
+
+    /// Whether values can be drawn over the marks: on boxes, and on bars
+    /// side by side that show something among their values, not a sum or
+    /// count.
+    pub fn takes_points(&self, plot_type: PlotType) -> bool {
+        match plot_type {
+            PlotType::Box => true,
+            PlotType::Bar => {
+                !self.stacks_bars()
+                    && !matches!(self.statistic, BarStatistic::Sum | BarStatistic::Count)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether each value is drawn over its box or bar.
+    pub fn draws_points(&self, plot_type: PlotType) -> bool {
+        self.show_points && self.takes_points(plot_type)
     }
 
     /// `statistic` as this plot works it out.
@@ -744,6 +778,15 @@ pub struct PlotGeneral {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub marker: Vec<String>,
+    /// What a box, bar or histogram plot takes one value of, such as a
+    /// household: the mean of its readings in each category and group. Empty
+    /// to plot every reading.
+    #[serde(
+        default,
+        deserialize_with = "axis_columns",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub unit: Vec<String>,
     /// A map's colour column: its values colour points, tracks and grid
     /// cells. Empty to colour by group.
     #[serde(
@@ -752,6 +795,17 @@ pub struct PlotGeneral {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub color: Vec<String>,
+}
+
+impl PlotGeneral {
+    /// The column whose values each count once, where this type of plot
+    /// takes one.
+    pub fn unit(&self) -> Option<&String> {
+        self.plot_type
+            .takes_units()
+            .then(|| self.unit.first())
+            .flatten()
+    }
 }
 
 fn axis_columns<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>

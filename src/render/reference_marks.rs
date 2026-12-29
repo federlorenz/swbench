@@ -33,9 +33,43 @@ fn line(series: &PreparedSeries, name: &str) -> Value {
         .collect()
 }
 
-/// What is drawn of a series, laid out as in `plots.json`.
-fn drawn(marks: &Marks, series: &PreparedSeries, name: &str) -> Value {
+/// The values of the points over a box or bar, which must lie on it.
+fn values(points: &[(f64, f64)]) -> Vec<f64> {
+    assert!(points.iter().all(|point| point.1.abs() <= 1.0));
+    points.iter().map(|point| point.0).collect()
+}
+
+/// What is drawn of a series, laid out as in `plots.json`; `counts` is how
+/// many values each of its categories has, where that is written.
+fn drawn(marks: &Marks, series: &PreparedSeries, name: &str, counts: Option<&[usize]>) -> Value {
     match marks {
+        Marks::Boxes(boxes) => {
+            let boxes = boxes.iter().map(|(category, stats)| {
+                let shape = [
+                    stats.low_whisker,
+                    stats.q1,
+                    stats.median,
+                    stats.q3,
+                    stats.high_whisker,
+                    stats.mean,
+                ];
+                json!([category, shape, stats.outliers, values(&stats.points)])
+            });
+            json!({"boxes": boxes.collect::<Vec<_>>(), "counts": counts})
+        }
+        Marks::Bars(bars) if counts.is_some() => {
+            let mut bars: Vec<_> = bars.iter().collect();
+            bars.sort_by_key(|bar| bar.category);
+            let bars = bars
+                .iter()
+                .map(|bar| json!([bar.category, bar.top, bar.error, values(&bar.points)]));
+            json!({"bars": bars.collect::<Vec<_>>(), "counts": counts})
+        }
+        Marks::Bins { bottoms, tops } => bottoms
+            .iter()
+            .zip(tops)
+            .map(|(bottom, top)| json!([bottom, top]))
+            .collect(),
         Marks::Lines => line(series, name),
         Marks::Bars(bars) => bars
             .iter()
@@ -178,7 +212,8 @@ fn plots_draw_what_the_reference_works_out() {
             .unwrap_or_else(|error| panic!("{}: {error:#}", plot.name));
         assert_eq!(shape.marks.len(), plot.series.len(), "{}", plot.name);
         for (index, (marks, expected)) in shape.marks.iter().zip(&plot.series).enumerate() {
-            let mut found = drawn(marks, &view.plot.series[index], &plot.name);
+            let counts = shape.counts.get(index).map(Vec::as_slice);
+            let mut found = drawn(marks, &view.plot.series[index], &plot.name, counts);
             let mut expected = expected.clone();
             if matches!(marks, Marks::Map(_)) {
                 (found, expected) = (sorted(found), sorted(expected));
