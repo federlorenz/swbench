@@ -64,7 +64,7 @@ pub fn axis_titles(
             calendar(&plot.general.x).unwrap_or_else(|| single(&plot.general.x, "Value"))
         }
         // Several category columns are titled together, as their names are.
-        PlotType::Box | PlotType::Bar => single(
+        PlotType::Box | PlotType::Bar | PlotType::Estimates => single(
             &plot.general.x,
             &plot
                 .general

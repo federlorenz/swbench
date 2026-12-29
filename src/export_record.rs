@@ -10,8 +10,8 @@ use crate::{
     linked::{self, DatasetLink, LinkColumn, LinkCounts, LinkPair, LinkSummary, Several},
     model::{Document, Revision, Source},
     plot_view::{
-        BarStatistic, ErrorBand, EventSource, HistogramScale, MapMarks, PairSummary, PlotAxes,
-        PlotSettings, PlotType, ReferenceAxis, ScatterFit, ScatterView, ShownStatistic,
+        BarStatistic, ErrorBand, EventSource, HistogramScale, MapMarks, NoEffect, PairSummary,
+        PlotAxes, PlotSettings, PlotType, ReferenceAxis, ScatterFit, ScatterView, ShownStatistic,
     },
     project,
     query::{table_field_kinds, ViewIndex},
@@ -401,6 +401,7 @@ impl ExportRecord {
             .chain(&general.rows)
             .chain(&general.y)
             .chain(general.unit())
+            .chain(general.interval())
         {
             if !fields.contains(&field) {
                 fields.push(field);
@@ -414,6 +415,7 @@ impl ExportRecord {
                 let x = general.x.iter().filter(|_| log_x);
                 x.chain(general.y.iter().filter(|_| log_y)).collect()
             }
+            PlotType::Estimates if log_y => general.y.iter().collect(),
             _ => Vec::new(),
         };
         match self.not_drawn(table, &fields, &logged) {
@@ -1310,6 +1312,7 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
         PlotType::Paired => ["Conditions", "Values", "Pairs"],
         PlotType::Map => ["Longitude", "Latitude", "Rows"],
         PlotType::Box | PlotType::Bar => ["Categories", "Values", "Rows"],
+        PlotType::Estimates => ["Rows named by", "Estimates", "Rows"],
         PlotType::Histogram => ["X", "Values", "Rows"],
         _ => ["X", "Y", "Rows"],
     };
@@ -1322,6 +1325,8 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
     if plot_type == PlotType::Map {
         columns("Coloured by", &general.color);
     }
+    let interval: Vec<String> = general.interval().cloned().collect();
+    columns("Interval from and to", &interval);
     let panels: Vec<String> = plot.panel_variables().cloned().collect();
     let groups: Vec<String> = plot
         .groups
@@ -1386,6 +1391,14 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
             ));
             if components.stacks_bars() {
                 lines.push("Groups are stacked".into());
+            }
+        }
+        PlotType::Estimates => {
+            lines.push("One table row each, drawn as given: nothing is calculated".into());
+            match components.no_effect {
+                NoEffect::None => {}
+                NoEffect::Zero => lines.push("Dashed line at 0: no difference".into()),
+                NoEffect::One => lines.push("Dashed line at 1: a ratio of no difference".into()),
             }
         }
         PlotType::Histogram => {

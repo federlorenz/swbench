@@ -9,7 +9,7 @@ use crate::{
     records::check_cancelled,
     table_view::{Statistic, TableSettings, WINDOW_START},
 };
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use std::{collections::BTreeMap, path::Path};
 
 #[derive(Default)]
@@ -36,6 +36,7 @@ pub fn untimed_plot(revision: &Revision, plot: &PlotSettings) -> Option<&'static
         .chain(&general.rows)
         .chain(&general.marker)
         .chain(general.unit())
+        .chain(general.interval())
         .any(|field| matches!(field.as_str(), "timestamp" | "timestamp_utc" | ELAPSED));
     let untimed = !revision.sources.is_empty()
         && revision
@@ -63,7 +64,7 @@ pub fn validate_plot(names: &[String], kinds: &[FieldKind], plot: &PlotSettings)
         PlotType::Map => "numeric (longitude)",
         PlotType::Box | PlotType::Bar => "text",
         PlotType::Histogram => "",
-        PlotType::Heatmap | PlotType::Paired => "text, numeric or datetime",
+        PlotType::Heatmap | PlotType::Paired | PlotType::Estimates => "text, numeric or datetime",
         PlotType::Events => "datetime",
     };
     let x_count = plot_type.x_columns();
@@ -164,6 +165,38 @@ pub fn validate_plot(names: &[String], kinds: &[FieldKind], plot: &PlotSettings)
                 .push("Marker column: select at most one column.".to_owned()),
         }
     }
+    // Estimates, one column of them, have both interval ends or neither.
+    if plot_type == PlotType::Estimates {
+        if plot.general.y.len() > 1 {
+            issues
+                .general
+                .push("Estimate: select one column.".to_owned());
+        }
+        for (role, columns) in [
+            ("Low end", &plot.general.low),
+            ("High end", &plot.general.high),
+        ] {
+            match columns.as_slice() {
+                [] => {}
+                [column] => match kind(column) {
+                    None => issues.general.push(format!(
+                        "{role}: {column} is unavailable in the current view."
+                    )),
+                    Some(kind) if !numerical(kind) => issues
+                        .general
+                        .push(format!("{role}: {column} must be numeric.")),
+                    _ => {}
+                },
+                _ => issues.general.push(format!("{role}: select one column.")),
+            }
+        }
+        if plot.general.low.is_empty() != plot.general.high.is_empty() {
+            issues.general.push(
+                "Select both ends of the interval, or neither to draw the estimates alone."
+                    .to_owned(),
+            );
+        }
+    }
     // Units, such as households, may be named by any kind of value.
     if plot_type.takes_units() {
         match plot.general.unit.as_slice() {
@@ -178,12 +211,18 @@ pub fn validate_plot(names: &[String], kinds: &[FieldKind], plot: &PlotSettings)
         }
     }
     // A heatmap colours its cells by its Y columns.
-    let values = if heatmap { "Colour" } else { "Y axis" };
+    let values = match plot_type {
+        PlotType::Heatmap => "Colour",
+        PlotType::Estimates => "Estimate",
+        _ => "Y axis",
+    };
     if plot.general.y.is_empty() {
         issues.general.push(if heatmap {
             "Select a numeric column to colour the cells by.".to_owned()
         } else if plot_type == PlotType::Map {
             "Select a numeric latitude column.".to_owned()
+        } else if plot_type == PlotType::Estimates {
+            "Select the numeric column of estimates.".to_owned()
         } else {
             "Select a numeric Y-axis column.".to_owned()
         });
@@ -234,6 +273,19 @@ pub enum SeriesData {
     Cells(Vec<((Value, Value), Vec<f64>)>),
     /// A map's readings with usable coordinates, in table order.
     Map(Vec<MapPoint>),
+    /// An estimates plot's rows, in table order.
+    Estimates(Vec<Estimate>),
+}
+
+/// An estimate and its interval, from one table row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Estimate {
+    pub category: Value,
+    pub value: f64,
+    /// The interval's ends, low then high; None where the row lacks one.
+    pub interval: Option<(f64, f64)>,
+    /// Its place among the plot's rows, over every series.
+    pub row: usize,
 }
 
 /// A reading on a map.
@@ -273,6 +325,10 @@ impl SeriesData {
                 .sum(),
             Self::Points(points) => points.len() * size_of::<(f64, f64)>(),
             Self::Map(points) => points.len() * size_of::<MapPoint>(),
+            Self::Estimates(estimates) => estimates
+                .iter()
+                .map(|estimate| size_of::<Estimate>() + estimate.category.memory_bytes())
+                .sum(),
             Self::Values(values) => values
                 .iter()
                 .map(|(category, values)| category.memory_bytes() + readings(values))
@@ -599,6 +655,9 @@ pub fn prepare_plot(
     let events = plot.general.plot_type == PlotType::Events;
     if plot.general.plot_type == PlotType::Map {
         return prepare_map(workspace, revision, table, plot, &view.available);
+    }
+    if plot.general.plot_type == PlotType::Estimates {
+        return prepare_estimates(workspace, revision, table, plot);
     }
     if plot.general.plot_type != PlotType::Line && !events {
         return prepare_values(workspace, revision, table, plot);
@@ -973,7 +1032,7 @@ fn prepare_map(
     };
     let group_slots: Vec<_> = plot.groups.iter().map(|name| include(name)).collect();
     let (Some(lon), Some(lat)) = (plot.general.x.first(), plot.general.y.first()) else {
-        anyhow::bail!("Select the longitude (X) and latitude (Y) columns");
+        bail!("Select the longitude (X) and latitude (Y) columns");
     };
     let lon_slot = include(lon);
     let lat_slot = include(lat);
@@ -1045,6 +1104,119 @@ fn prepare_map(
                 label: identity.label(&plot.general),
                 identity,
                 data: SeriesData::Map(points),
+            }
+        })
+        .collect())
+}
+
+/// The category a row stands in, by its category columns, `slots` of it:
+/// `Value::Missing` for a plot without any, and None where one is blank.
+fn row_category(row: &[Value], slots: &[usize], fields: &[String]) -> Option<Value> {
+    match slots {
+        [] => Some(Value::Missing),
+        slots if slots.iter().any(|&slot| row[slot] == Value::Missing) => None,
+        [slot] => Some(row[*slot].clone()),
+        // A combination of several columns' values, which sorts by the first
+        // column's value and then the next.
+        slots => Some(Value::Text(
+            slots
+                .iter()
+                .zip(fields)
+                .map(|(&slot, field)| display_view_cell(field, row[slot].clone()))
+                .collect::<Vec<_>>()
+                .join(&CATEGORY_SEPARATOR.to_string()),
+        )),
+    }
+}
+
+/// An estimates plot's rows as the table has them, in its order. Each must
+/// have a spot of its own: two on one would hide which is which.
+fn prepare_estimates(
+    workspace: &Path,
+    revision: &Revision,
+    table: &TableSettings,
+    plot: &PlotSettings,
+) -> Result<Vec<PlotSeries>> {
+    let general = &plot.general;
+    let mut fields = Vec::new();
+    let mut include = |name: &str| {
+        if let Some(position) = fields.iter().position(|column| column == name) {
+            return position;
+        }
+        fields.push(name.to_owned());
+        fields.len() - 1
+    };
+    let group_slots: Vec<_> = plot.groups.iter().map(|name| include(name)).collect();
+    let x_slots: Vec<_> = general.x.iter().map(|name| include(name)).collect();
+    let value_slot = include(&general.y[0]);
+    let ends: Vec<_> = general.interval().map(|name| include(name)).collect();
+    let mut projection = table.clone();
+    projection.fields = Some(fields);
+    let index = ViewIndex::new(workspace, revision, &projection)?;
+    let mut groups: BTreeMap<Vec<Value>, Vec<Estimate>> = BTreeMap::new();
+    let mut spots: std::collections::BTreeSet<(Vec<Value>, Value)> = Default::default();
+    index.for_each_batch(workspace, revision, |_, batch| {
+        check_cancelled()?;
+        for row in batch {
+            let finite = |slot: usize| number(&row[slot]).filter(|value| value.is_finite());
+            let (Some(value), Some(category)) =
+                (finite(value_slot), row_category(&row, &x_slots, &general.x))
+            else {
+                continue;
+            };
+            let named = || match &category {
+                Value::Text(text) => text.replace(CATEGORY_SEPARATOR, " · "),
+                other => display_view_cell(&general.x[0], other.clone()),
+            };
+            let interval = match ends.as_slice() {
+                [low, high] => finite(*low).zip(finite(*high)),
+                _ => None,
+            };
+            if let Some((low, high)) = interval {
+                ensure!(
+                    low <= high,
+                    "{} has an interval whose low end ({low}) is above its high end ({high}). \
+                     Check which column is which under General.",
+                    named()
+                );
+            }
+            let key: Vec<Value> = group_slots.iter().map(|&slot| row[slot].clone()).collect();
+            if !spots.insert((key.clone(), category.clone())) {
+                let of_group = match key.is_empty() {
+                    true => String::new(),
+                    false => " of the same group".to_owned(),
+                };
+                bail!(
+                    "Two rows{of_group} are named {}, and an estimates plot draws one on each \
+                     spot. Group, panel or name the rows by the column that tells them apart, \
+                     filter to one of them, or use Aggregate first.",
+                    named()
+                );
+            }
+            groups.entry(key).or_default().push(Estimate {
+                category,
+                value,
+                interval,
+                row: spots.len() - 1,
+            });
+        }
+        Ok(())
+    })?;
+    Ok(groups
+        .into_iter()
+        .map(|(key, estimates)| {
+            let identity = LineIdentity {
+                x: general.x[0].clone(),
+                y: general.y[0].clone(),
+                groups: plot.groups.iter().cloned().zip(key).collect(),
+            };
+            PlotSeries {
+                bands: Bands::default(),
+                time_x: false,
+                marker_changes: Vec::new(),
+                label: identity.label(general),
+                identity,
+                data: SeriesData::Estimates(estimates),
             }
         })
         .collect())
@@ -1136,25 +1308,8 @@ fn prepare_values(
                     }
                 }
             } else {
-                let category = match x_slots.as_slice() {
-                    [] => Value::Missing,
-                    [slot] if row[*slot] == Value::Missing => continue,
-                    [slot] => row[*slot].clone(),
-                    // A combination of several columns' values, which sorts
-                    // by the first column's value and then the next.
-                    slots => {
-                        if slots.iter().any(|&slot| row[slot] == Value::Missing) {
-                            continue;
-                        }
-                        Value::Text(
-                            slots
-                                .iter()
-                                .zip(x_fields)
-                                .map(|(&slot, field)| display_view_cell(field, row[slot].clone()))
-                                .collect::<Vec<_>>()
-                                .join(&CATEGORY_SEPARATOR.to_string()),
-                        )
-                    }
+                let Some(category) = row_category(&row, &x_slots, x_fields) else {
+                    continue;
                 };
                 if let Some(unit_slot) = unit_slot {
                     // A reading of no known unit is left out.
@@ -1454,6 +1609,8 @@ mod tests {
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: [status.into(), "room".into()].into(),
@@ -1641,6 +1798,8 @@ mod tests {
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -1775,6 +1934,8 @@ mod tests {
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -1835,6 +1996,8 @@ mod tests {
                 rows: vec![rows.into()],
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
@@ -1869,6 +2032,8 @@ mod tests {
                     rows: Vec::new(),
                     marker: Vec::new(),
                     unit: Vec::new(),
+                    low: Vec::new(),
+                    high: Vec::new(),
                     color: Vec::new(),
                 },
                 ..PlotSettings::default()
@@ -1980,6 +2145,8 @@ mod tests {
                     rows: Vec::new(),
                     marker: Vec::new(),
                     unit: Vec::new(),
+                    low: Vec::new(),
+                    high: Vec::new(),
                     color: Vec::new(),
                 },
                 ..PlotSettings::default()
@@ -2006,6 +2173,8 @@ mod tests {
             rows: Vec::new(),
             marker: Vec::new(),
             unit: Vec::new(),
+            low: Vec::new(),
+            high: Vec::new(),
             color: Vec::new(),
         };
         assert_eq!(identity.label(&general(PlotType::Box)), "pm");
@@ -2078,6 +2247,8 @@ sampling_seconds = 120
                 rows: Vec::new(),
                 marker: Vec::new(),
                 unit: Vec::new(),
+                low: Vec::new(),
+                high: Vec::new(),
                 color: Vec::new(),
             },
             ..PlotSettings::default()

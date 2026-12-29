@@ -6,11 +6,12 @@ use super::{
     PreparedPlot, PreparedSeries, Scatter, XAxis,
 };
 use crate::render::plot_marks::{
-    bin_edges, error_reach, histogram, normalise, spread_points, BoxStats,
+    bin_edges, error_reach, estimate_decimals, histogram, normalise, spread_points, write_estimate,
+    BoxStats,
 };
 use crate::{
     dataset::Value,
-    line_plot::{SeriesData, CATEGORY_SEPARATOR},
+    line_plot::{Estimate, SeriesData, CATEGORY_SEPARATOR},
     plot_view::{
         BarOrder, BarStatistic, BarStyle, EventSource, HistogramLayout, HistogramView,
         PlotComponents, PlotType, ScatterFit, ScatterView,
@@ -39,6 +40,7 @@ pub fn geometry(
         PlotType::Histogram => bins(plot, components, panels),
         PlotType::Box => boxes(plot, components, panels),
         PlotType::Bar => bars(plot, components, panels),
+        PlotType::Estimates => estimates(plot, components, panels),
         PlotType::Map => super::map_marks::geometry(plot, components),
     }
 }
@@ -86,8 +88,27 @@ fn cells(line: &PreparedSeries) -> &[((Value, Value), Vec<f64>)] {
     }
 }
 
-/// The distinct box or bar categories across every series, in order.
+/// An estimates plot's rows of a series, in table order.
+fn estimated(line: &PreparedSeries) -> &[Estimate] {
+    match &line.data {
+        SeriesData::Estimates(estimates) => estimates,
+        _ => &[],
+    }
+}
+
+/// The distinct box or bar categories across every series, in order, or an
+/// estimates plot's in the order the table first has them.
 fn category_values(plot: &PreparedPlot) -> Vec<&Value> {
+    if plot.general.plot_type == PlotType::Estimates {
+        let mut rows: Vec<&Estimate> = plot.series.iter().flat_map(estimated).collect();
+        rows.sort_by_key(|estimate| estimate.row);
+        let mut seen = BTreeSet::new();
+        return rows
+            .into_iter()
+            .map(|estimate| &estimate.category)
+            .filter(|category| seen.insert(*category))
+            .collect();
+    }
     let distinct: BTreeSet<&Value> = plot
         .series
         .iter()
@@ -120,7 +141,7 @@ fn category_names(plot: &PreparedPlot, values: &[&Value]) -> Vec<String> {
 /// name in their own order; no names for a plot without category columns.
 pub fn plot_categories(plot: &PreparedPlot) -> (Vec<String>, Vec<String>) {
     let x = plot.general.x.clone();
-    if x.is_empty() || !matches!(plot.general.plot_type, PlotType::Box | PlotType::Bar) {
+    if x.is_empty() || !plot.general.plot_type.lists_categories() {
         return (x, Vec::new());
     }
     let names = category_names(plot, &category_values(plot));
@@ -748,6 +769,133 @@ fn boxes(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> 
     })
 }
 
+/// Move `bars` to categories sorted by their mean value across the groups,
+/// those without values last, and give the old places in the new order;
+/// None to keep the categories' own.
+fn by_value(bars: &mut [Vec<Bar>], categories: usize, order: BarOrder) -> Option<Vec<usize>> {
+    if order == BarOrder::Categories {
+        return None;
+    }
+    let mut totals = vec![(0.0, 0_usize); categories];
+    for bar in bars.iter().flatten() {
+        if bar.top.is_finite() {
+            totals[bar.category].0 += bar.top;
+            totals[bar.category].1 += 1;
+        }
+    }
+    let key = |index: usize| {
+        let (sum, count) = totals[index];
+        (count > 0).then_some(sum / count as f64)
+    };
+    let mut places: Vec<usize> = (0..categories).collect();
+    places.sort_by(|&a, &b| match (key(a), key(b)) {
+        (Some(a), Some(b)) if order == BarOrder::Rising => a.total_cmp(&b),
+        (Some(a), Some(b)) => b.total_cmp(&a),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+    let mut rank = vec![0; places.len()];
+    for (place, &old) in places.iter().enumerate() {
+        rank[old] = place;
+    }
+    for bar in bars.iter_mut().flatten() {
+        bar.category = rank[bar.category];
+    }
+    Some(places)
+}
+
+/// Bars and points share their category only with the groups that have a
+/// value there, so a group's lone bar sits on the centre. Where every group
+/// has one, they sit in their series' slots.
+fn share_categories(bars: &mut [Vec<Bar>], panels: &[Panel], categories: usize, span: f64) {
+    for panel in panels {
+        for category in 0..categories {
+            let present: Vec<usize> = panel
+                .series
+                .iter()
+                .copied()
+                .filter(|&index| bars[index].iter().any(|bar| bar.category == category))
+                .collect();
+            let width = span / present.len().max(1) as f64;
+            for (position, &index) in present.iter().enumerate() {
+                for bar in &mut bars[index] {
+                    if bar.category == category {
+                        bar.place = Some((-span / 2.0 + width * (position as f64 + 0.5), width));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Estimates with their intervals as the table gives them: a point for each
+/// row, those of one name side by side among a panel's series.
+fn estimates(
+    plot: &PreparedPlot,
+    components: &PlotComponents,
+    panels: &[Panel],
+) -> Result<Geometry> {
+    let series = &plot.series;
+    let categories = Categories::new(plot, components);
+    let shown = |line| {
+        estimated(line)
+            .iter()
+            .filter_map(|estimate| Some((categories.index(&estimate.category)?, estimate)))
+    };
+    let decimals = components.estimate_decimals.map_or_else(
+        || estimate_decimals(series.iter().flat_map(shown).map(|(_, estimate)| estimate)),
+        |decimals| decimals as usize,
+    );
+    // Beside its row, which only a plot on its side has room for.
+    let written = components.write_estimates && !components.upright_estimates;
+    let mut bars: Vec<Vec<Bar>> = series
+        .iter()
+        .map(|line| {
+            shown(line)
+                .map(|(category, estimate)| Bar {
+                    category,
+                    bottom: 0.0,
+                    top: estimate.value,
+                    error: estimate
+                        .interval
+                        .map(|(low, high)| (estimate.value - low, high - estimate.value)),
+                    place: None,
+                    points: Vec::new(),
+                    text: written.then(|| write_estimate(estimate, decimals)),
+                })
+                .collect()
+        })
+        .collect();
+    let extent = categories.extent();
+    let mut names = categories.names;
+    if let Some(order) = by_value(&mut bars, names.len(), components.bar_order) {
+        names = order.iter().map(|&old| names[old].clone()).collect();
+    }
+    share_categories(&mut bars, panels, names.len(), 0.6);
+    let extents = bars
+        .iter()
+        .map(|bars| {
+            // An interval need not hold its estimate, such as quartiles
+            // around a mean.
+            let ends = bars.iter().flat_map(|bar| {
+                let (down, up) = bar.error.unwrap_or((0.0, 0.0));
+                [bar.top, bar.top - down, bar.top + up]
+            });
+            (extent, union(ends.map(|value| (value, value))))
+        })
+        .collect();
+    Ok(Geometry {
+        slots: category_slots(series.len(), panels),
+        ..Geometry::plain(
+            XAxis::Categories(names),
+            bars.into_iter().map(Marks::Bars).collect(),
+            extents,
+            false,
+        )
+    })
+}
+
 /// Bars or points with error bars: a statistic for each shown category,
 /// side by side among a panel's series or stacked, and sorted by value when
 /// the settings ask.
@@ -799,6 +947,7 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
                             true => spread_points(readings),
                             false => Vec::new(),
                         },
+                        text: None,
                     })
                 })
                 .collect()
@@ -808,33 +957,7 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
     // categories without values go last.
     let extent = categories.extent();
     let mut category_names = categories.names.clone();
-    if components.bar_order != BarOrder::Categories {
-        let mut totals = vec![(0.0, 0_usize); category_names.len()];
-        for bar in bars.iter().flatten() {
-            if bar.top.is_finite() {
-                totals[bar.category].0 += bar.top;
-                totals[bar.category].1 += 1;
-            }
-        }
-        let key = |index: usize| {
-            let (sum, count) = totals[index];
-            (count > 0).then_some(sum / count as f64)
-        };
-        let mut order: Vec<usize> = (0..category_names.len()).collect();
-        order.sort_by(|&a, &b| match (key(a), key(b)) {
-            (Some(a), Some(b)) if components.bar_order == BarOrder::Rising => a.total_cmp(&b),
-            (Some(a), Some(b)) => b.total_cmp(&a),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        });
-        let mut rank = vec![0; order.len()];
-        for (place, &old) in order.iter().enumerate() {
-            rank[old] = place;
-        }
-        for bar in bars.iter_mut().flatten() {
-            bar.category = rank[bar.category];
-        }
+    if let Some(order) = by_value(&mut bars, category_names.len(), components.bar_order) {
         category_names = order
             .iter()
             .map(|&old| category_names[old].clone())
@@ -843,34 +966,13 @@ fn bars(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> R
             *count = order.iter().map(|&old| count[old]).collect();
         }
     }
-    // Bars and points share their category only with the groups that
-    // have a value there, so a group's lone bar sits on the centre.
-    // Where every group has one, they sit in their series' slots.
-    let span = if components.bar_style == BarStyle::Points {
-        0.6
-    } else {
-        0.8
-    };
     if !stacked {
-        for panel in panels {
-            for category in 0..category_names.len() {
-                let present: Vec<usize> = panel
-                    .series
-                    .iter()
-                    .copied()
-                    .filter(|&index| bars[index].iter().any(|bar| bar.category == category))
-                    .collect();
-                let width = span / present.len().max(1) as f64;
-                for (position, &index) in present.iter().enumerate() {
-                    for bar in &mut bars[index] {
-                        if bar.category == category {
-                            bar.place =
-                                Some((-span / 2.0 + width * (position as f64 + 0.5), width));
-                        }
-                    }
-                }
-            }
-        }
+        let span = if components.bar_style == BarStyle::Points {
+            0.6
+        } else {
+            0.8
+        };
+        share_categories(&mut bars, panels, category_names.len(), span);
     }
     if stacked {
         // Positive values stack upwards from zero and negative ones

@@ -17,9 +17,8 @@ use crate::{
     line_plot::SeriesData,
     plot_style::{unescape, Dash, LineLook, Over, PlotStyle},
     plot_view::{
-        BarStyle, HistogramLayout, HistogramView, LegendPosition, LineStyle, PlotAxes,
-        PlotComponents, PlotLegend, PlotType, PlotVisual, Reference, ReferenceAxis, ReferenceLine,
-        ScatterView,
+        HistogramLayout, HistogramView, LegendPosition, LineStyle, PlotAxes, PlotComponents,
+        PlotLegend, PlotType, PlotVisual, Reference, ReferenceAxis, ReferenceLine, ScatterView,
     },
     records,
     scatter_fit::significant_figures,
@@ -61,6 +60,8 @@ pub struct PanelPainter<'a, DB: DrawingBackend> {
     /// The legend's font, which names paired blocks.
     pub legend_font: &'a FontDesc<'a>,
     pub value_font: &'a FontDesc<'a>,
+    /// The font of numbers beside an estimates plot's rows, where they fit.
+    pub estimate_font: Option<&'a FontDesc<'a>>,
     /// The plotting box, in pixels on `area`.
     pub x_pixels: &'a Range<i32>,
     pub y_pixels: &'a Range<i32>,
@@ -587,7 +588,7 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
         } = self;
         let px = |pixels: u32| self.px(pixels);
         let color = mark.color;
-        let points = components.bar_style == BarStyle::Points;
+        let points = components.draws_estimates(self.plot_type);
         let last = geometry.rows.len().saturating_sub(1) as f64;
         // Where a category and value sit: categories along X,
         // or up Y from the first at the top on their side.
@@ -602,6 +603,15 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
             let (shift, width) = bar.place.unwrap_or((offset, slot));
             let centre = bar.category as f64 + shift;
             let half = width / 2.0;
+            // An estimate's numbers stand right of the plotting box.
+            if let (Some(font), Some(text)) = (self.estimate_font, &bar.text) {
+                let y = to_pixel(window.x.0, at(centre, 0.0).1).1;
+                let style = TextStyle::from(font.clone())
+                    .color(&foreground)
+                    .pos(Pos::new(HPos::Left, VPos::Center));
+                plot_text::draw(area, text, &style, (self.x_pixels.end + px(8), y))
+                    .map_err(draw_error)?;
+            }
             // The values lie faint beneath a point and its error bar.
             if points {
                 self.values(mark, &bar.points, (centre, half * 0.8), 0.5, &at)?;

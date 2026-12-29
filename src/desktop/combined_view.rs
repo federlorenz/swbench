@@ -461,7 +461,7 @@ fn schema_axes(
     }
     let general = &plot.general;
     let unit = |field: &String| (field.clone(), column_unit(revision, &table, field));
-    let x = if general.plot_type == PlotType::Bar {
+    let x = if matches!(general.plot_type, PlotType::Bar | PlotType::Estimates) {
         PartX::Categories(general.x.first().cloned().unwrap_or_default())
     } else {
         let kinds = crate::query::table_field_kinds(revision, &table, &general.x).ok()?;
@@ -1471,9 +1471,10 @@ impl Desktop {
                             .map_or(automatic.colormap, |part| part.settings.components.colormap),
                         horizontal: false,
                         bar_points: components(&|part| {
-                            part.settings.general.plot_type == PlotType::Bar
-                                && part.settings.components.bar_style
-                                    == crate::plot_view::BarStyle::Points
+                            let settings = &part.settings;
+                            settings
+                                .components
+                                .draws_estimates(settings.general.plot_type)
                         }),
                         map_points: components(&|part| {
                             part.settings.general.plot_type == PlotType::Map

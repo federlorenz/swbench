@@ -276,6 +276,38 @@ fn a_plot_says_what_it_leaves_out() {
         ],
     );
     assert!(!bars.contains("At or below zero"), "{bars}");
+    // Estimates go on it as the table has them.
+    for edit in [
+        plot(PlotEdit::General {
+            settings: PlotGeneral {
+                plot_type: PlotType::Estimates,
+                x: vec!["site".into()],
+                y: vec!["m_pm".into()],
+                low: vec!["m_pm".into()],
+                high: vec!["m_pm".into()],
+                ..PlotGeneral::default()
+            },
+        }),
+        plot(PlotEdit::Components {
+            settings: Box::new(PlotComponents {
+                no_effect: sensor_workbench::plot_view::NoEffect::One,
+                ..PlotComponents::default()
+            }),
+        }),
+    ] {
+        history.push(edit).unwrap();
+    }
+    has(
+        &of(&history),
+        &[
+            "Rows named by: site",
+            "Estimates: m_pm",
+            "Interval from and to: m_pm, m_pm",
+            "One table row each, drawn as given: nothing is calculated",
+            "Dashed line at 1: a ratio of no difference",
+            "At or below zero on a log axis, so not drawn: 3 rows in m_pm",
+        ],
+    );
 }
 
 /// The demo project's monitors, as its links and a filter on the villages

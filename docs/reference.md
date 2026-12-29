@@ -344,6 +344,33 @@ demo's views or how plots are drawn, draw them again with
      - **Order** → **By value, rising** or **falling** sorts the categories
        by their mean value across the groups, after the statistic;
        categories without values go last.
+   - **Estimates** draws estimates with their own intervals, one table row
+     each: a forest plot. Choose the text, number or datetime columns that
+     name the rows, the column of estimates, and the columns of **Interval
+     from** and **Interval to** (both **None** for points alone). Nothing is calculated; the plot draws what the
+     table holds. The table can come from **Aggregate** (tick **Mean** and
+     its 95% interval, or the geometric ones), or from a CSV of a model's
+     results made in R or Python, imported as its own dataset. Choosing the
+     estimate fills in the interval's columns when their names are
+     Aggregate's or usual ones, such as `conf.low` and `conf.high`, `lower.CL`
+     and `upper.CL`, `ci_low` and `ci_high`, or `2.5 %` and `97.5 %`; check
+     them, and change them if they are wrong.
+     - Rows stand from the top in the table's order. **Order** sorts them by
+       value, and **Categories shown** hides or moves them. Groups stand side
+       by side on a row.
+     - **No-effect line** draws a dashed line at 0 for differences or at 1
+       for ratios. For ratios, also tick **Log X** under **Axes** (**Log Y**
+       when upright); estimates and interval ends at or below zero have no place
+       there.
+     - **Write numbers** writes each estimate and its interval beside its row,
+       such as `1.23 (0.98, 1.54)`, where rows are tall enough. The decimals
+       suit the intervals' width unless you set them.
+     - **Upright** puts the names along X, without the numbers.
+     - Two rows on one spot, the same name in the same group, stop the plot
+       with a message: group, panel or name the rows by the column that tells
+       them apart. So does an interval whose low end is above its high end.
+       Rows without an estimate are left out, and rows without both interval
+       ends show the point alone.
    - **One value per** (box, bar and histogram plots, under **General**)
      makes each household, monitor or visit count once: choose the column
      that names them, and the plot takes the mean of each one's readings in

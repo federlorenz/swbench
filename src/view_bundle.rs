@@ -270,6 +270,8 @@ mod tests {
                     rows: Vec::new(),
                     marker: Vec::new(),
                     unit: Vec::new(),
+                    low: Vec::new(),
+                    high: Vec::new(),
                     color: Vec::new(),
                 },
             },

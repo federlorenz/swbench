@@ -14,11 +14,11 @@ use crate::{
     map_background::MapBackground,
     map_overlay::MapOverlay,
     plot_view::{
-        heatmap_axis, numerical, BarOrder, BarStatistic, BarStyle, ErrorBand, ErrorBars,
-        EventSettings, EventSource, HistogramBasis, HistogramLayout, HistogramScale, HistogramView,
-        LegendPosition, LineStyle, MapMarks, PairSummary, PlotAxes, PlotComponents, PlotEdit,
-        PlotLegend, PlotReferences, PlotSettings, PlotType, PlotVisual, ReferenceAxis,
-        ReferenceLine, ScatterFit, ScatterView,
+        heatmap_axis, interval_of, numerical, BarOrder, BarStatistic, BarStyle, ErrorBand,
+        ErrorBars, EventSettings, EventSource, HistogramBasis, HistogramLayout, HistogramScale,
+        HistogramView, LegendPosition, LineStyle, MapMarks, NoEffect, PairSummary, PlotAxes,
+        PlotComponents, PlotEdit, PlotLegend, PlotReferences, PlotSettings, PlotType, PlotVisual,
+        ReferenceAxis, ReferenceLine, ScatterFit, ScatterView,
     },
     table_view::{Percentile, TableEdit},
 };
@@ -317,6 +317,7 @@ impl Controls {
         let before = self.draft.general.plot_type;
         egui::ComboBox::from_id_salt("plot_type")
             .selected_text(self.draft.general.plot_type.label())
+            .height(400.0)
             .show_ui(ui, |ui| {
                 for choice in PlotType::ALL {
                     ui.selectable_value(&mut self.draft.general.plot_type, choice, choice.label());
@@ -417,6 +418,10 @@ impl Controls {
             );
             return;
         }
+        if plot_type == PlotType::Estimates {
+            self.estimates(ui, columns, picks, plot_type != before);
+            return;
+        }
         if plot_type == PlotType::Events {
             required_picker(
                 ui,
@@ -452,6 +457,7 @@ impl Controls {
             | PlotType::Heatmap
             | PlotType::Paired
             | PlotType::Events
+            | PlotType::Estimates
             | PlotType::Map => {}
             PlotType::Box | PlotType::Bar => {
                 multi_picker(
@@ -514,6 +520,59 @@ impl Controls {
         }
     }
 
+    /// The columns of an estimates plot. Choosing the estimate finds its
+    /// interval's columns by their names; after that they are the user's.
+    fn estimates(
+        &mut self,
+        ui: &mut egui::Ui,
+        columns: &Columns<'_>,
+        picks: &mut Picks<'_>,
+        type_changed: bool,
+    ) {
+        let general = &mut self.draft.general;
+        multi_picker(
+            ui,
+            picks,
+            "Rows named by",
+            columns.matching(heatmap_axis),
+            &mut general.x,
+        );
+        let before = general.y.clone();
+        required_picker(
+            ui,
+            picks,
+            "Estimate",
+            columns.matching(numerical),
+            &mut general.y,
+        );
+        if general.y != before || type_changed {
+            let numbers: Vec<String> = columns
+                .matching(numerical)
+                .fields
+                .into_iter()
+                .cloned()
+                .collect();
+            let found = general
+                .y
+                .first()
+                .and_then(|estimate| interval_of(estimate, &numbers));
+            let (low, high) = found.unzip();
+            general.low = low.into_iter().collect();
+            general.high = high.into_iter().collect();
+        }
+        for (label, field) in [
+            ("Interval from", &mut general.low),
+            ("Interval to", &mut general.high),
+        ] {
+            optional_picker(ui, picks, label, "None", columns.matching(numerical), field);
+        }
+        ui.weak(
+            "Each table row is drawn as it is: an estimate and its interval, from Aggregate or \
+             from a CSV made in R or Python. The interval's columns are found by name where they \
+             can be. Rows stand in the table's order.",
+        );
+    }
+
     /// The shown box or bar plot's categories, to leave out and reorder;
     /// `categories` holds the X columns the shown plot was prepared with and
     /// its category names.
@@ -523,7 +582,7 @@ impl Controls {
         categories: Option<&(Vec<String>, Vec<String>)>,
     ) -> Option<PlotEdit> {
         let applied = &self.applied;
-        if !matches!(applied.general.plot_type, PlotType::Box | PlotType::Bar)
+        if !applied.general.plot_type.lists_categories()
             || applied.general.x.is_empty()
             || self.draft.general != applied.general
         {
@@ -538,13 +597,18 @@ impl Controls {
                 return None;
             }
         };
-        if applied.general.plot_type == PlotType::Bar
-            && applied.components.bar_order != BarOrder::Categories
-        {
-            ui.weak(
-                "Bars are sorted by value under Components; this order applies with \
-                 Category order.",
-            );
+        if applied.components.bar_order != BarOrder::Categories {
+            match applied.general.plot_type {
+                PlotType::Bar => ui.weak(
+                    "Bars are sorted by value under Components; this order applies with \
+                     Category order.",
+                ),
+                PlotType::Estimates => ui.weak(
+                    "Rows are sorted by value under Components; this order applies with \
+                     Table order.",
+                ),
+                _ => ui.weak(""),
+            };
         }
         let components = &mut self.draft.components;
         category_list(ui, names, components);
@@ -785,9 +849,9 @@ fn references_controls(
     horizontal: bool,
     references: &mut PlotReferences,
 ) {
-    let categorical = matches!(plot_type, PlotType::Box | PlotType::Bar);
+    let categorical = plot_type.lists_categories();
     if horizontal {
-        ui.weak("With horizontal bars, lines at Y values run up the plot, along the value axis.");
+        ui.weak("With values along X, lines at Y values run up the plot.");
     }
     let width = (ui.available_width() - 70.0).max(80.0);
     let mut remove = None;
@@ -1635,6 +1699,54 @@ fn components_controls(
                 .on_hover_text("Cells whose value is below this are outlined in red.");
             });
         }
+        PlotType::Estimates => {
+            choose(
+                ui,
+                "No-effect line",
+                &mut components.no_effect,
+                NoEffect::ALL,
+                NoEffect::label,
+            );
+            choose(
+                ui,
+                "Order",
+                &mut components.bar_order,
+                BarOrder::ALL,
+                |order| match order {
+                    BarOrder::Categories => "Table order",
+                    order => order.label(),
+                },
+            );
+            ui.checkbox(&mut components.upright_estimates, "Upright")
+                .on_hover_text("Names along X and values up Y, rather than names down the side.");
+            ui.add_enabled(
+                !components.upright_estimates,
+                egui::Checkbox::new(&mut components.write_estimates, "Write numbers"),
+            )
+            .on_hover_text(
+                "Each estimate and its interval beside its row, such as 1.23 (0.98, 1.54), \
+                 where the rows are tall enough for the text",
+            )
+            .on_disabled_hover_text("Numbers stand beside rows that run across the plot.");
+            if components.write_estimates && !components.upright_estimates {
+                ui.horizontal(|ui| {
+                    let mut chosen = components.estimate_decimals.is_some();
+                    ui.checkbox(&mut chosen, "Decimals")
+                        .on_hover_text("Unticked, as many as the intervals' width deserves.");
+                    match (chosen, &mut components.estimate_decimals) {
+                        (false, decimals) => *decimals = None,
+                        (true, Some(decimals)) => {
+                            ui.add(egui::DragValue::new(decimals).range(PlotComponents::DECIMALS));
+                        }
+                        (true, decimals) => *decimals = Some(2),
+                    }
+                });
+            }
+            ui.weak(match components.upright_estimates {
+                true => "For ratios, tick Log Y under Axes.",
+                false => "For ratios, tick Log X under Axes.",
+            });
+        }
         PlotType::Bar => {
             choose(
                 ui,
@@ -2382,8 +2494,9 @@ impl Desktop {
                             horizontal: applied
                                 .components
                                 .lies_horizontal(applied.general.plot_type),
-                            bar_points: applied.general.plot_type == PlotType::Bar
-                                && applied.components.bar_style == BarStyle::Points,
+                            bar_points: applied
+                                .components
+                                .draws_estimates(applied.general.plot_type),
                             map_points: applied.general.plot_type == PlotType::Map
                                 && applied.components.map_marks == MapMarks::Points,
                             map_tracks: applied.general.plot_type == PlotType::Map
