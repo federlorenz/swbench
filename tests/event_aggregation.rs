@@ -35,6 +35,7 @@ fn by_events(level: f64, gap_minutes: u32, minimum_minutes: u32) -> TableEdit {
             })),
             threshold: None,
             empty_windows: false,
+            skip_nonpositive: false,
         },
     }
 }
@@ -186,6 +187,7 @@ fn events_can_be_filtered_and_aggregated_again() -> anyhow::Result<()> {
             events: None,
             threshold: None,
             empty_windows: false,
+            skip_nonpositive: false,
         },
     })?;
     let counts = rows(workspace, &revision, &history);

@@ -255,6 +255,7 @@ mod tests {
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         }
     }

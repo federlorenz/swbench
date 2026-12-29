@@ -258,6 +258,7 @@ fn by_stove(project: &Project, workspace: &Path) -> Result<TableHistory> {
                 time_basis: TimeBasis::SourceLocal,
                 confidence: Aggregation::DEFAULT_CONFIDENCE,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         },
         general(PlotType::Box, "stove", "pm25_mean"),

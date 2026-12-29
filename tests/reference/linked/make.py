@@ -478,6 +478,44 @@ def links():
 
 
 links()
+
+
+# Statistics for skewed readings, by place and hour; CO has zeros.
+def skewed(values, skip):
+    """The geometric statistics, percentiles and count of `values`."""
+    values = np.array([value for value in values if not blank(value)])
+    met = int((values <= 0).sum())
+    above = values[values > 0]
+    if (met and not skip) or not len(above):
+        geometric = [NAN] * 4
+    else:
+        logs = np.log(above)
+        geometric = [stats.gmean(above), NAN, NAN, NAN]
+        if len(above) > 1:
+            spread = stats.t.interval(0.9, len(above) - 1, logs.mean(), stats.sem(logs))
+            geometric[1:] = [stats.gstd(above) if logs.std() else 1.0, *np.exp(spread)]
+    percentiles = np.percentile(values, [2.5, 50, 95]).tolist() if len(values) else [NAN] * 3
+    return [*geometric, met, *percentiles]
+
+
+def aggregations():
+    chosen = ["geomean", "geosd", "geoci_low", "geoci_high", "nonpositive", {"percentile": 2.5}, {"percentile": 50}, {"percentile": 95.0}]
+    names = ["geomean", "geosd", "geoci90_low", "geoci90_high", "nonpositive", "p2.5", "p50", "p95"]
+    for skip in (False, True):
+        groups = {}
+        for row in READING:
+            # The table's rows go by calendar part first.
+            groups.setdefault((shown(row["timestamp"]) // (60 * MINUTE) % 24, row["place"], row["home"]), []).append(row)
+        steps = [{"operation": "aggregate", "specification": {
+            "group_by": ["place", "home"], "values": ["m_pm", "m_co"], "statistics": chosen, "time": None,
+            "calendar": {"field": "timestamp", "components": ["hour_of_day"]}, "time_basis": "source_local", "confidence": 90,
+            **({"skip_nonpositive": True} if skip else {})}}]
+        rows = [skewed([row["m_pm"] for row in group], skip) + skewed([row["m_co"] for row in group], skip) for _, group in sorted(groups.items())]
+        assert any(blank(value) for row in rows for value in row) != skip
+        case("skewed_left_out" if skip else "skewed", "trial", steps, [f"{column}_{name}" for column in ("m_pm", "m_co") for name in names], rows)
+
+
+aggregations()
 (HERE / "cases.json").write_text(json.dumps(CASES, indent=1) + "\n", newline="\n")
 
 # --------------------------------------------------------------- the plots
@@ -504,8 +542,16 @@ def spread(values, band):
     return {"sd": sd, "se": sd / n**0.5, "ci": stats.t.ppf(0.975, n - 1) * sd / n**0.5}[band]
 
 
+def geometric(values, band):
+    """A geometric mean and its band, from the logarithms."""
+    middle, ends = around(np.log(values), "mean", band)
+    return math.exp(middle), None if ends is None else [math.exp(end) for end in ends]
+
+
 def around(values, centre, band):
     """A line's value and its band across `values`."""
+    if centre == "geo_mean":
+        return geometric(values, band)
     if centre == "median":
         middle = float(np.median(values))
         ends = np.quantile(values, [0.25, 0.75]) if len(values) > 1 else None
@@ -521,8 +567,9 @@ PLACES = ["kitchen", "outdoor"]
 def lines():
     aggregate = {"operation": "aggregate", "specification": {
         "group_by": ["place"], "values": ["m_pm"], "time": {"field": "timestamp", "amount": 30, "unit": "minute"},
-        "statistics": ["mean", "median", "q1", "q3", "std", "se", "ci_low", "ci_high"], "time_basis": "source_local"}}
-    for band, centre in (("sd", "mean"), ("se", "mean"), ("ci", "mean"), ("iqr", "median")):
+        "statistics": ["mean", "median", "q1", "q3", "std", "se", "ci_low", "ci_high", "geomean", "geosd", "geoci_low", "geoci_high"],
+        "time_basis": "source_local"}}
+    for band, centre in (("sd", "mean"), ("se", "mean"), ("ci", "mean"), ("iqr", "median"), ("sd", "geo_mean"), ("ci", "geo_mean")):
         series = []
         for place in PLACES:
             windows = {}
@@ -532,22 +579,24 @@ def lines():
                     at = shown(row["timestamp"]) // (30 * MINUTE) * 30 * MINUTE, shown(row["timestamp"]) - row["timestamp"] == 0
                     windows.setdefault(at, []).append(row["m_pm"])
             series.append([[at, *around(values, centre, band)] for (at, _), values in sorted(windows.items())])
-        plot(f"line_{band}", series, "line", "window_start", f"m_pm_{centre}", ["place"], [aggregate], band=band)
+        name, column = f"line_{band}", f"m_pm_{centre.replace('_', '')}"
+        plot(name + ("_geometric" if centre == "geo_mean" else ""), series, "line", "window_start", column, ["place"], [aggregate], band=band)
 
 
 def pairs():
     conditions = ["cooking", "idle"]
-    for statistic, across in (("mean", "mean"), ("median", "median"), ("max", "mean")):
+    of = {"geo_mean": stats.gmean, "percentile": lambda values: np.percentile(values, 95), "mean": np.mean, "median": np.median, "max": np.max}
+    for statistic, across in (("mean", "mean"), ("median", "median"), ("max", "mean"), ("geo_mean", "geo_mean"), ("percentile", "geo_mean")):
         series = []
         for place in PLACES:
             of_pair = {}
             for row in READING:
                 if row["place"] == place and row["m_flag"] and not blank(row["m_pm"]):
                     of_pair.setdefault(row["home"], {}).setdefault(row["m_flag"], []).append(row["m_pm"])
-            own = {home: {flag: float(getattr(np, statistic)(values)) for flag, values in flags.items()} for home, flags in of_pair.items()}
+            own = {home: {flag: float(of[statistic](values)) for flag, values in flags.items()} for home, flags in of_pair.items()}
             drawn = [[flags.get(flag) for flag in conditions] for _, flags in sorted(own.items())]
             across_pairs = [[row[i] for row in drawn if row[i] is not None] for i in range(len(conditions))]
-            series.append({"pairs": drawn, "summary": [float(getattr(np, across)(values)) if values else None for values in across_pairs]})
+            series.append({"pairs": drawn, "summary": [float(of[across](values)) if values else None for values in across_pairs]})
         plot(f"paired_{statistic}", series, "paired", "m_flag", "m_pm", ["place"],
              [only("m_flag", "IsPresent")], rows=["home"], statistic=statistic, pair_summary=across)
 
@@ -583,6 +632,8 @@ def events():
         ("events_iqr", {"source": "level", "level": "30", "gap_minutes": 4}, "median", "iqr"),
         ("events_cooking", {"source": "marker", "marker_value": "COOKING"}, "mean", "se"),
         ("events_any", {"source": "marker"}, "mean", "ci"),
+        ("events_geometric", {"source": "level", "level": "30", "gap_minutes": 4}, "geo_mean", "ci"),
+        ("events_geometric_sd", {"source": "level", "level": "30", "gap_minutes": 4}, "geo_mean", "sd"),
     ]
     for name, finding, across, band in options:
         series = []
@@ -642,7 +693,8 @@ def maps():
     up, across = 110_574.0, 111_320.0 * math.cos(math.radians((south + north) / 2))
     wider = max((east - west) * across, (north - south) * up)
     default = max(size * 10**power for power in range(6) for size in (1, 2, 5) if size * 10**power <= wider / 40)
-    for name, typed, statistic in (("map_mean", "", "mean"), ("map_median", "250", "median"), ("map_max", "90.5", "max"), ("map_count", "100", None)):
+    of = {"p95": lambda values: np.percentile(values, 95), "geo_mean": stats.gmean, "mean": np.mean, "median": np.median, "max": np.max}
+    for name, typed, statistic in (("map_p95", "200", "p95"), ("map_geometric", "200", "geo_mean"), ("map_mean", "", "mean"), ("map_median", "250", "median"), ("map_max", "90.5", "max"), ("map_count", "100", None)):
         size = float(typed) if typed else default
         width, height = size / across, size / up
         cells = {}
@@ -651,12 +703,48 @@ def maps():
                 key = (math.floor((r["lon"] - west) / width), math.floor((r["lat"] - south) / height))
                 cells.setdefault(key, []).append(r["m_pm"])
         series = [[west + i * width, south + j * height, west + (i + 1) * width, south + (j + 1) * height,
-                   float(getattr(np, statistic)(values)) if statistic else float(len(values))] for (i, j), values in sorted(cells.items())]
+                   float(of[statistic](values)) if statistic else float(len(values))] for (i, j), values in sorted(cells.items())]
         plot(name, [series], "map", "m_lon", "m_lat", map_marks="grid", map_cell=typed,
-             **({"color": ["m_pm"], "cell_statistic": statistic} if statistic else {}))
+             **({"color": ["m_pm"], "cell_statistic": "percentile" if statistic == "p95" else statistic} if statistic else {}))
+
+
+def bars():
+    """Each home's CO, which has zeros, with what its error bar reaches."""
+    for name, statistic, error, skip, level in (("bar_geo_ci", "geo_mean", "ci95", True, 95), ("bar_geo_sd", "geo_mean", "sd", True, 95),
+                                                ("bar_geo_se", "geo_mean", "se", True, 95), ("bar_geo_blank", "geo_mean", "ci95", False, 95),
+                                                ("bar_mean", "mean", "ci95", False, 95), ("bar_p90", "percentile", "ci95", False, 90)):
+        series = []
+        for place in PLACES:
+            drawn = []
+            for i, home in enumerate(["H1", "H2", "H3"]):
+                values = np.array([r["m_co"] for r in READING if r["place"] == place and r["home"] == home and not blank(r["m_co"])])
+                if statistic == "geo_mean":
+                    if (values <= 0).any() and not skip:
+                        continue
+                    values = values[values > 0]
+                if not len(values):
+                    continue
+                if statistic == "percentile":
+                    drawn.append([i, float(np.percentile(values, level)), None])
+                    continue
+                value, ends = around(values, statistic, error.replace("95", ""))
+                drawn.append([i, value, [value - ends[0], ends[1] - value]])
+            series.append(drawn)
+        if name == "bar_geo_blank":
+            assert not any(series)
+            # One household's zeros are filtered away, so it alone has a bar.
+            kept = [float(r["m_co"]) for r in READING if r["home"] == "H3" and r["m_co"] > 0]
+            value, ends = around(kept, statistic, "ci")
+            series = [[[2, value, [value - ends[0], ends[1] - value]]], []]
+            shown_only = calculate("co", "if((home == 'H3') & (m_co == 0), 0 / 0, m_co)")
+            plot(name, series, "bar", "home", "co", ["place"], [shown_only], statistic=statistic, error_bars=error)
+            continue
+        plot(name, series, "bar", "home", "m_co", ["place"], statistic=statistic, error_bars=error,
+             **({"skip_nonpositive": True} if skip else {}), **({"percentile": level} if level != 95 else {}))
 
 
 lines()
+bars()
 pairs()
 events()
 maps()

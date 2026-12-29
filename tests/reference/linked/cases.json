@@ -2370,5 +2370,132 @@
    "z3"
   ],
   "stops": false
+ },
+ {
+  "name": "skewed",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "aggregate",
+    "specification": {
+     "group_by": [
+      "place",
+      "home"
+     ],
+     "values": [
+      "m_pm",
+      "m_co"
+     ],
+     "statistics": [
+      "geomean",
+      "geosd",
+      "geoci_low",
+      "geoci_high",
+      "nonpositive",
+      {
+       "percentile": 2.5
+      },
+      {
+       "percentile": 50
+      },
+      {
+       "percentile": 95.0
+      }
+     ],
+     "time": null,
+     "calendar": {
+      "field": "timestamp",
+      "components": [
+       "hour_of_day"
+      ]
+     },
+     "time_basis": "source_local",
+     "confidence": 90
+    }
+   }
+  ],
+  "columns": [
+   "m_pm_geomean",
+   "m_pm_geosd",
+   "m_pm_geoci90_low",
+   "m_pm_geoci90_high",
+   "m_pm_nonpositive",
+   "m_pm_p2.5",
+   "m_pm_p50",
+   "m_pm_p95",
+   "m_co_geomean",
+   "m_co_geosd",
+   "m_co_geoci90_low",
+   "m_co_geoci90_high",
+   "m_co_nonpositive",
+   "m_co_p2.5",
+   "m_co_p50",
+   "m_co_p95"
+  ],
+  "stops": false
+ },
+ {
+  "name": "skewed_left_out",
+  "dataset": "trial",
+  "steps": [
+   {
+    "operation": "aggregate",
+    "specification": {
+     "group_by": [
+      "place",
+      "home"
+     ],
+     "values": [
+      "m_pm",
+      "m_co"
+     ],
+     "statistics": [
+      "geomean",
+      "geosd",
+      "geoci_low",
+      "geoci_high",
+      "nonpositive",
+      {
+       "percentile": 2.5
+      },
+      {
+       "percentile": 50
+      },
+      {
+       "percentile": 95.0
+      }
+     ],
+     "time": null,
+     "calendar": {
+      "field": "timestamp",
+      "components": [
+       "hour_of_day"
+      ]
+     },
+     "time_basis": "source_local",
+     "confidence": 90,
+     "skip_nonpositive": true
+    }
+   }
+  ],
+  "columns": [
+   "m_pm_geomean",
+   "m_pm_geosd",
+   "m_pm_geoci90_low",
+   "m_pm_geoci90_high",
+   "m_pm_nonpositive",
+   "m_pm_p2.5",
+   "m_pm_p50",
+   "m_pm_p95",
+   "m_co_geomean",
+   "m_co_geosd",
+   "m_co_geoci90_low",
+   "m_co_geoci90_high",
+   "m_co_nonpositive",
+   "m_co_p2.5",
+   "m_co_p50",
+   "m_co_p95"
+  ],
+  "stops": false
  }
 ]

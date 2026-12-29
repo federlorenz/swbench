@@ -20,7 +20,7 @@ use crate::{
         PlotLegend, PlotReferences, PlotSettings, PlotType, PlotVisual, ReferenceAxis,
         ReferenceLine, ScatterFit, ScatterView,
     },
-    table_view::TableEdit,
+    table_view::{Percentile, TableEdit},
 };
 use anyhow::Result;
 use eframe::egui;
@@ -659,6 +659,7 @@ fn choose<T: Copy + PartialEq>(
         ui.label(label);
         egui::ComboBox::from_id_salt(label)
             .selected_text(name(*value))
+            .height(320.0)
             .show_ui(ui, |ui| {
                 for &choice in choices {
                     ui.selectable_value(value, choice, name(choice));
@@ -1176,6 +1177,29 @@ fn map_overlay_controls(ui: &mut egui::Ui, overlays: &mut Vec<MapOverlay>) {
     );
 }
 
+/// Which percentile, where a statistic is one.
+fn percentile_controls(ui: &mut egui::Ui, statistic: BarStatistic, percentile: &mut Percentile) {
+    if statistic != BarStatistic::Percentile {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.label("Which");
+        let mut level = percentile.level();
+        let shown = egui::DragValue::new(&mut level)
+            .range(0.1..=99.9)
+            .speed(0.5)
+            .max_decimals(1);
+        if ui.add(shown).changed() {
+            // To the tenth shown.
+            if let Ok(chosen) = Percentile::new((level * 10.0).round() / 10.0) {
+                *percentile = chosen;
+            }
+        }
+    })
+    .response
+    .on_hover_text("Interpolated linearly between readings, as quartiles are");
+}
+
 fn components_controls(
     ui: &mut egui::Ui,
     plot_type: PlotType,
@@ -1260,7 +1284,7 @@ fn components_controls(
                 PairSummary::label,
             );
             let bands: &[ErrorBand] = match events.summary {
-                PairSummary::Mean => {
+                PairSummary::Mean | PairSummary::GeoMean => {
                     &[ErrorBand::None, ErrorBand::Sd, ErrorBand::Se, ErrorBand::Ci]
                 }
                 PairSummary::Median => &[ErrorBand::None, ErrorBand::Iqr],
@@ -1271,7 +1295,8 @@ fn components_controls(
                 ui.weak(
                     "Across the events at each moment: around a mean, their standard \
                      deviation, standard error or 95% confidence interval (Student's t); \
-                     around a median, their interquartile range.",
+                     around a geometric mean, those of the logarithms turned back; around a \
+                     median, their interquartile range.",
                 );
             }
             ui.weak("The traces' opacity and the band's are set under Style.");
@@ -1284,6 +1309,7 @@ fn components_controls(
                 BarStatistic::ALL,
                 BarStatistic::label,
             );
+            percentile_controls(ui, components.statistic, &mut components.percentile);
             choose(
                 ui,
                 "Summary line",
@@ -1292,8 +1318,8 @@ fn components_controls(
                 PairSummary::label,
             );
             ui.weak(
-                "The bold line runs through the mean or median of the pairs at each \
-                 condition.",
+                "The bold line runs through the mean, median or geometric mean of the pairs \
+                 at each condition.",
             );
         }
         PlotType::Line => {
@@ -1480,6 +1506,7 @@ fn components_controls(
                         BarStatistic::ALL,
                         BarStatistic::label,
                     );
+                    percentile_controls(ui, components.cell_statistic, &mut components.percentile);
                     ui.weak(
                         "Square cells of the readings within them, about 40 across when \
                          the size is automatic. Without a colour column, each cell counts \
@@ -1520,6 +1547,7 @@ fn components_controls(
                 BarStatistic::ALL,
                 BarStatistic::label,
             );
+            percentile_controls(ui, components.cell_statistic, &mut components.percentile);
             ui.weak("The colour map is set under Style › Heatmap cells.");
             let width = (ui.available_width() - 70.0).max(80.0);
             egui::Grid::new("color_limits")
@@ -1562,6 +1590,7 @@ fn components_controls(
                 BarStatistic::ALL,
                 BarStatistic::label,
             );
+            percentile_controls(ui, components.statistic, &mut components.percentile);
             choose(
                 ui,
                 "Style",
@@ -1590,7 +1619,7 @@ fn components_controls(
                 egui::Checkbox::new(&mut components.stacked_bars, "Stack groups"),
             )
             .on_disabled_hover_text("Points sit side by side.");
-            let means = components.statistic == BarStatistic::Mean && !components.stacks_bars();
+            let means = components.takes_error_bars();
             ui.add_enabled_ui(means, |ui| {
                 choose(
                     ui,
@@ -1603,6 +1632,16 @@ fn components_controls(
             .response
             .on_disabled_hover_text("Error bars show on unstacked bars or points of means.");
         }
+    }
+    if components.shows_geometric_mean(plot_type) {
+        ui.checkbox(
+            &mut components.skip_nonpositive,
+            "Leave out readings at or below zero",
+        )
+        .on_hover_text(
+            "A geometric mean takes only readings above zero. Unticked, none is shown where \
+             there are others. Leaving them out raises the mean.",
+        );
     }
 }
 
@@ -1938,6 +1977,28 @@ impl Desktop {
         let legend_series = display.legend_series(view, controls.draft.style.series.palette);
         let drawn_ticks = display.drawn_ticks(view);
         let categories = display.plot_categories(view);
+        let nonpositive = display
+            .nonpositive(view)
+            .filter(|met| {
+                met.readings > 0
+                    && controls
+                        .applied
+                        .components
+                        .shows_geometric_mean(controls.applied.general.plot_type)
+            })
+            .map(|met| {
+                let readings = match met.readings {
+                    1 => "1 value at or below zero".to_owned(),
+                    readings => format!("{readings} values at or below zero"),
+                };
+                match met.blank {
+                    0 => format!("{readings} left out of the geometric means."),
+                    1 => format!("1 geometric mean is not shown, because of {readings}."),
+                    blank => {
+                        format!("{blank} geometric means are not shown, because of {readings}.")
+                    }
+                }
+            });
         let plot_issues = state
             .selected_columns(revision)
             .ok()
@@ -2197,6 +2258,9 @@ impl Desktop {
                         components_controls(ui, plot_type, components, &mut tiles);
                         if let Some(problem) = &band_problem {
                             ui.colored_label(ui.visuals().warn_fg_color, problem);
+                        }
+                        if let Some(note) = &nonpositive {
+                            ui.colored_label(ui.visuals().warn_fg_color, note);
                         }
                         let valid = components.validate();
                         if let Err(error) = &valid {

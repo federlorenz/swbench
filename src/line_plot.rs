@@ -353,7 +353,8 @@ impl Bands {
 /// adds next to the statistic the line shows. A mean line has `pm25_std`,
 /// `pm25_se`, and `pm25_ci95_low` with `pm25_ci95_high`, all of which
 /// describe a mean; a median line has its quartiles, `pm25_q1` with
-/// `pm25_q3`.
+/// `pm25_q3`; and a geometric mean's has `pm25_geosd`, which divides and
+/// multiplies it, and `pm25_geoci95_low` with `pm25_geoci95_high`.
 #[derive(Debug, Default, PartialEq)]
 pub struct BandColumns {
     pub sd: Option<String>,
@@ -370,21 +371,26 @@ pub fn band_columns(y: &str, names: &[String]) -> BandColumns {
             ..BandColumns::default()
         };
     }
-    let Some(base) = y.strip_suffix("_mean") else {
+    let geometric = y.strip_suffix("_geomean");
+    let Some(base) = geometric.or_else(|| y.strip_suffix("_mean")) else {
         return BandColumns::default();
+    };
+    let (interval, spread) = match geometric {
+        Some(_) => ("geoci", "geosd"),
+        None => ("ci", "std"),
     };
     // The interval at 95% when there are several levels, else the first.
     let mut intervals: Vec<_> = names
         .iter()
         .filter_map(|name| {
             let level = name
-                .strip_prefix(&format!("{base}_ci"))?
+                .strip_prefix(&format!("{base}_{interval}"))?
                 .strip_suffix("_low")?;
             (!level.is_empty() && level.bytes().all(|byte| byte.is_ascii_digit())).then(|| {
                 (
                     level != "95",
                     name.clone(),
-                    format!("{base}_ci{level}_high"),
+                    format!("{base}_{interval}{level}_high"),
                 )
             })
         })
@@ -392,8 +398,11 @@ pub fn band_columns(y: &str, names: &[String]) -> BandColumns {
         .collect();
     intervals.sort();
     BandColumns {
-        sd: present(format!("{base}_std")),
-        se: present(format!("{base}_se")),
+        sd: present(format!("{base}_{spread}")),
+        se: match geometric {
+            Some(_) => None,
+            None => present(format!("{base}_se")),
+        },
         ci: intervals
             .into_iter()
             .next()
@@ -427,7 +436,8 @@ pub fn band_issue(names: &[String], y: &[String], band: ErrorBand) -> Option<Str
     (!lacking.is_empty()).then(|| {
         let kind = if line == "_mean" {
             "Standard deviation, standard error and confidence bands describe a mean, and go \
-             around a line of an aggregation's _mean column"
+             around a line of an aggregation's _mean column (or a _geomean column, with geosd \
+             or geoci)"
         } else {
             "An interquartile band goes around a line of an aggregation's _median column"
         };
@@ -753,10 +763,13 @@ pub fn prepare_plot(
                     let source_key = interval.and(intervals).map(|(id, _)| *id);
                     let [sd, se, low, high, q1, q3] = band_slots[y_index]
                         .map(|slot| slot.and_then(|slot| self::number(&row[slot])));
+                    // A geometric standard deviation is a ratio.
+                    let ratio = plot.general.y[y_index].ends_with("_geomean");
                     let spread = |spread: Option<f64>| {
-                        number
-                            .zip(spread)
-                            .map(|(value, spread)| (value - spread, value + spread))
+                        number.zip(spread).map(|(value, spread)| match ratio {
+                            true => (value / spread, value * spread),
+                            false => (value - spread, value + spread),
+                        })
                     };
                     let path = paths
                         .entry((identifier.clone(), source_key, interval))
@@ -1258,9 +1271,9 @@ pub fn column_unit(revision: &Revision, table: &TableSettings, field: &str) -> O
             specification
                 .statistics
                 .iter()
-                .find(|statistic| format!("{value}_{}", statistic.name()) == field)
+                .find(|statistic| specification.statistic_name(value, **statistic) == field)
                 .and_then(|statistic| match statistic {
-                    Statistic::Count => None,
+                    Statistic::Count | Statistic::Nonpositive | Statistic::GeoStd => None,
                     Statistic::Completeness | Statistic::PctAbove => Some("%".to_owned()),
                     // A duration, whatever the value's unit.
                     Statistic::TimeAbove => None,
@@ -1441,6 +1454,7 @@ mod tests {
                 threshold: None,
                 time_basis: Default::default(),
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         })?;
         let table = history.settings()?;
@@ -1562,6 +1576,7 @@ mod tests {
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         })?;
         let table = history.settings()?;
@@ -1694,6 +1709,7 @@ mod tests {
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         })?;
         let table = history.settings()?;
@@ -1832,6 +1848,7 @@ mod tests {
                 events: None,
                 threshold: None,
                 empty_windows: false,
+                skip_nonpositive: false,
             },
         })?;
         let table = history.settings()?;

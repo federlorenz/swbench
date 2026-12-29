@@ -297,7 +297,8 @@ as if they were UTC. Durations are in milliseconds.
 are the group_by columns, then window_start (with time windows), \
 event_start, event_end and event_duration (with events) and the calendar \
 parts (such as hour_of_day), then <value column>_<statistic> for each value \
-column and statistic, such as particle-monitor_PM2.5_mean. The steps after \
+column and statistic, such as particle-monitor_PM2.5_mean. The percentile \
+{\"percentile\": 95} is named p95. The steps after \
 it, plots included, use these names. Give it the table's time basis.
 - A plot step sets one section of the plot's settings and replaces that \
 whole section. The plot draws the table's rows, after its filters and \
@@ -408,6 +409,7 @@ fn examples() -> Result<String> {
         time_basis: TimeBasis::default(),
         confidence: Aggregation::DEFAULT_CONFIDENCE,
         empty_windows: false,
+        skip_nonpositive: false,
     };
     // An aggregation's table has only its output columns.
     let outputs: Vec<String> = aggregation.output_names().collect();

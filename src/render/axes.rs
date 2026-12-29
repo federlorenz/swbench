@@ -91,7 +91,7 @@ pub fn axis_titles(
             (Some(colour), crate::plot_view::MapMarks::Grid)
                 if components.cell_statistic != BarStatistic::Count =>
             {
-                format!("{} {colour}", components.cell_statistic.label())
+                format!("{} {colour}", components.cell_shown().label())
             }
             (Some(_), crate::plot_view::MapMarks::Grid) => "Readings".to_owned(),
             (Some(colour), _) => colour,
@@ -102,7 +102,7 @@ pub fn axis_titles(
         // The statistic of one reading is that reading.
         plot.y_label()
     } else {
-        format!("{} {}", components.cell_statistic.label(), plot.y_label())
+        format!("{} {}", components.cell_shown().label(), plot.y_label())
     };
     let titled = |typed: &str, automatic: String| {
         if typed.trim().is_empty() {

@@ -10,15 +10,14 @@ use super::{
     panel_painter::PanelPainter,
     plot_text,
     styled::{draw_marker, faded, opaque},
-    union, Extent, Geometry, Marks, PreparedPlot, SeriesMark, Window, XAxis,
+    union, Extent, Geometry, Marks, Nonpositive, PreparedPlot, SeriesMark, Window, XAxis,
 };
 use crate::{
     line_plot::{MapPoint, SeriesData},
     map_background::MapBackground,
     map_overlay::{MapOverlay, Position},
-    plot_view::{BarStatistic, MapMarks as Mode, PlotComponents},
+    plot_view::{BarStatistic, MapMarks as Mode, PlotComponents, ShownStatistic},
     records,
-    render::plot_marks::bar_value,
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use base64::Engine;
@@ -146,6 +145,7 @@ pub(super) fn geometry(plot: &PreparedPlot, components: &PlotComponents) -> Resu
         .transpose()?;
     let mut marks = Vec::with_capacity(series.len());
     let mut extents = Vec::with_capacity(series.len());
+    let mut nonpositive = Nonpositive::default();
     let mut range = (f64::INFINITY, f64::NEG_INFINITY);
     let mut include = |value: f64| {
         if value.is_finite() {
@@ -189,7 +189,13 @@ pub(super) fn geometry(plot: &PreparedPlot, components: &PlotComponents) -> Resu
             }
             Mode::Grid => {
                 let (west, south, width, height) = grid.context("The grid has no size")?;
-                drawn.cells = cells(points, (west, south, width, height), colored, components);
+                drawn.cells = cells(
+                    points,
+                    (west, south, width, height),
+                    colored,
+                    components,
+                    &mut nonpositive,
+                );
                 for cell in &drawn.cells {
                     include(cell.1);
                 }
@@ -199,7 +205,9 @@ pub(super) fn geometry(plot: &PreparedPlot, components: &PlotComponents) -> Resu
         marks.push(Marks::Map(drawn));
     }
     let coloured = colored || components.map_marks == Mode::Grid;
+    nonpositive.check(range.0 <= range.1)?;
     Ok(Geometry {
+        nonpositive,
         cell_range: (coloured && range.0 <= range.1).then_some(range),
         ..Geometry::plain(XAxis::Numeric, marks, extents, false)
     })
@@ -431,6 +439,7 @@ fn cells(
     (west, south, width, height): (f64, f64, f64, f64),
     colored: bool,
     components: &PlotComponents,
+    nonpositive: &mut Nonpositive,
 ) -> Vec<([f64; 4], f64)> {
     let mut by_cell = BTreeMap::<(i64, i64), Vec<f64>>::new();
     for point in points {
@@ -444,15 +453,18 @@ fn cells(
             .or_default()
             .push(if colored { point.value } else { 1.0 });
     }
-    let statistic = if colored {
-        components.cell_statistic
+    let shown = if colored {
+        components.cell_shown()
     } else {
-        BarStatistic::Count
+        ShownStatistic {
+            statistic: BarStatistic::Count,
+            ..components.cell_shown()
+        }
     };
     by_cell
         .into_iter()
         .filter_map(|((column, row), values)| {
-            let value = bar_value(&values, statistic)?;
+            let value = nonpositive.value(&values, shown)?;
             let x = west + column as f64 * width;
             let y = south + row as f64 * height;
             value
@@ -983,12 +995,24 @@ mod tests {
             point(0.0002, 51.0003, f64::NAN, 2, 0),
             point(0.0150, 51.0150, 10.0, 3, 0),
         ];
-        let means = cells(&points, size, true, &components);
+        let means = cells(
+            &points,
+            size,
+            true,
+            &components,
+            &mut Nonpositive::default(),
+        );
         assert_eq!(means.len(), 2);
         assert_eq!(means[0].1, 3.0);
         assert_eq!(means[1].1, 10.0);
         // Without a colour column, each cell counts its readings.
-        let counts = cells(&points, size, false, &components);
+        let counts = cells(
+            &points,
+            size,
+            false,
+            &components,
+            &mut Nonpositive::default(),
+        );
         assert_eq!(counts[0].1, 3.0);
         // Cells too small for the map are refused.
         let tiny = PlotComponents {

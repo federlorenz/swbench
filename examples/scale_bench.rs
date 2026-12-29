@@ -179,6 +179,7 @@ fn aggregate(by: &str, unit: Option<TimeUnit>, statistics: &[Statistic]) -> Aggr
         events: None,
         threshold: None,
         empty_windows: false,
+        skip_nonpositive: false,
         time_basis: TimeBasis::SourceLocal,
         confidence: 95,
     }

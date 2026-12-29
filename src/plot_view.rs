@@ -1,5 +1,5 @@
 pub use crate::colormap::Colormap;
-use crate::dataset::FieldKind;
+use crate::{dataset::FieldKind, table_view::Percentile};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -270,6 +270,29 @@ choice! {
         Count => "Count",
         Min => "Minimum",
         Max => "Maximum",
+        GeoMean => "Geometric mean",
+        Percentile => "Percentile",
+    }
+}
+
+/// A statistic as a plot works it out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShownStatistic {
+    pub statistic: BarStatistic,
+    /// Which percentile, for one.
+    pub percentile: Percentile,
+    /// Leave readings at or below zero out of a geometric mean, rather than
+    /// show none.
+    pub skip_nonpositive: bool,
+}
+
+impl ShownStatistic {
+    /// `Mean`, `95th percentile`.
+    pub fn label(self) -> String {
+        match self.statistic {
+            BarStatistic::Percentile => self.percentile.label(),
+            statistic => statistic.label().to_owned(),
+        }
     }
 }
 
@@ -291,17 +314,20 @@ choice! {
 }
 
 choice! {
-    /// The bold line over a paired plot's pairs, through their mean or
-    /// median at each condition.
+    /// The bold line over a paired plot's pairs, through their mean, median
+    /// or geometric mean at each condition.
     PairSummary {
         Mean => "Mean",
         Median => "Median",
+        GeoMean => "Geometric mean",
         None => "None",
     }
 }
 
 choice! {
-    /// Error bars on bars that show means.
+    /// Error bars on bars that show means. Around a geometric mean they are
+    /// those of the mean of the logarithms, turned back: it divided and
+    /// multiplied by the geometric standard deviation, and so on.
     ErrorBars {
         None => "None",
         Sd => "Standard deviation",
@@ -313,7 +339,8 @@ choice! {
 choice! {
     /// A shaded band around each line, from columns an aggregation adds next
     /// to the line's statistic: around a mean, `_std`, `_se`, or `_ci95_low`
-    /// and `_ci95_high`; around a median, `_q1` and `_q3`.
+    /// and `_ci95_high`; around a median, `_q1` and `_q3`; around a geometric
+    /// mean, `_geosd`, or `_geoci95_low` and `_geoci95_high`.
     ErrorBand {
         None => "None",
         Sd => "± standard deviation",
@@ -365,6 +392,14 @@ pub struct PlotComponents {
     pub scale: HistogramScale,
     pub basis: HistogramBasis,
     pub statistic: BarStatistic,
+    /// Which percentile the bars, pairs or cells show, where they show one.
+    #[serde(skip_serializing_if = "is_default_choice")]
+    pub percentile: Percentile,
+    /// Leave readings at or below zero out of geometric means, which are
+    /// otherwise not shown where there are any. Leaving them out raises
+    /// the mean.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skip_nonpositive: bool,
     pub error_bars: ErrorBars,
     /// Stack a bar plot's groups rather than set them side by side.
     pub stacked_bars: bool,
@@ -459,6 +494,8 @@ impl Default for PlotComponents {
             scale: HistogramScale::default(),
             basis: HistogramBasis::default(),
             statistic: BarStatistic::default(),
+            percentile: Percentile::default(),
+            skip_nonpositive: false,
             error_bars: ErrorBars::default(),
             stacked_bars: false,
             bar_style: BarStyle::default(),
@@ -542,9 +579,59 @@ impl PlotComponents {
 
     /// Error bars apply to unstacked bars of means.
     pub fn shows_error_bars(&self) -> bool {
-        self.error_bars != ErrorBars::None
-            && self.statistic == BarStatistic::Mean
-            && !self.stacks_bars()
+        self.error_bars != ErrorBars::None && self.takes_error_bars()
+    }
+
+    /// Whether bars of this statistic, as they are set out, can have error
+    /// bars.
+    pub fn takes_error_bars(&self) -> bool {
+        matches!(self.statistic, BarStatistic::Mean | BarStatistic::GeoMean) && !self.stacks_bars()
+    }
+
+    /// `statistic` as this plot works it out.
+    fn shown_as(&self, statistic: BarStatistic) -> ShownStatistic {
+        ShownStatistic {
+            statistic,
+            percentile: self.percentile,
+            skip_nonpositive: self.skip_nonpositive,
+        }
+    }
+
+    /// What each bar shows, or each pair at a condition.
+    pub fn shown(&self) -> ShownStatistic {
+        self.shown_as(self.statistic)
+    }
+
+    /// What each cell of a heatmap or a map's grid shows.
+    pub fn cell_shown(&self) -> ShownStatistic {
+        self.shown_as(self.cell_statistic)
+    }
+
+    /// What a paired plot's summary line runs through, if it has one.
+    pub fn pair_shown(&self) -> Option<ShownStatistic> {
+        Some(self.shown_as(match self.pair_summary {
+            PairSummary::Mean => BarStatistic::Mean,
+            PairSummary::Median => BarStatistic::Median,
+            PairSummary::GeoMean => BarStatistic::GeoMean,
+            PairSummary::None => return None,
+        }))
+    }
+
+    /// Whether a plot of `plot_type` shows a geometric mean, which readings
+    /// at or below zero have no part in.
+    pub fn shows_geometric_mean(&self, plot_type: PlotType) -> bool {
+        match plot_type {
+            PlotType::Bar => self.statistic == BarStatistic::GeoMean,
+            PlotType::Paired => {
+                self.statistic == BarStatistic::GeoMean || self.pair_summary == PairSummary::GeoMean
+            }
+            PlotType::Heatmap => self.cell_statistic == BarStatistic::GeoMean,
+            PlotType::Map => {
+                self.map_marks == MapMarks::Grid && self.cell_statistic == BarStatistic::GeoMean
+            }
+            PlotType::Events => self.events.summary == PairSummary::GeoMean,
+            PlotType::Line | PlotType::Box | PlotType::Scatter | PlotType::Histogram => false,
+        }
     }
 
     /// Whether groups' bars stack: points never do.

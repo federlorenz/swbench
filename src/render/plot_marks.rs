@@ -1,7 +1,7 @@
 //! Statistics and tick positions for box, bar, histogram and scatter plots,
 //! following Matplotlib's defaults where it has them.
 use crate::{
-    plot_view::{BarStatistic, ErrorBars, HistogramScale},
+    plot_view::{BarStatistic, ErrorBars, HistogramScale, ShownStatistic},
     query::student_t,
 };
 use plotters::coord::{ranged1d::Ranged, types::RangedCoordf64};
@@ -153,8 +153,24 @@ pub fn density_shape(values: &[f64]) -> Vec<(f64, f64)> {
     shape
 }
 
-/// The statistic a bar shows, or None for no readings.
-pub fn bar_value(values: &[f64], statistic: BarStatistic) -> Option<f64> {
+/// The logarithms of the readings a geometric mean is of: None where one is
+/// at or below zero, unless those are left out.
+fn logarithms(values: &[f64], skip_nonpositive: bool) -> Option<Vec<f64>> {
+    let logs: Vec<f64> = values
+        .iter()
+        .filter(|value| **value > 0.0)
+        .map(|value| value.ln())
+        .collect();
+    (!logs.is_empty() && (skip_nonpositive || logs.len() == values.len())).then_some(logs)
+}
+
+fn mean(values: &[f64]) -> f64 {
+    values.iter().sum::<f64>() / values.len() as f64
+}
+
+/// The statistic a bar shows, or None for no readings, or for a geometric
+/// mean of readings at or below zero that are not to be left out.
+pub fn bar_value(values: &[f64], shown: ShownStatistic) -> Option<f64> {
     if values.is_empty() {
         return None;
     }
@@ -163,8 +179,10 @@ pub fn bar_value(values: &[f64], statistic: BarStatistic) -> Option<f64> {
         sorted.sort_by(f64::total_cmp);
         sorted
     };
-    Some(match statistic {
-        BarStatistic::Mean => values.iter().sum::<f64>() / values.len() as f64,
+    Some(match shown.statistic {
+        BarStatistic::GeoMean => mean(&logarithms(values, shown.skip_nonpositive)?).exp(),
+        BarStatistic::Percentile => quantile(&sorted(), shown.percentile.share()),
+        BarStatistic::Mean => mean(values),
         BarStatistic::Median => quantile(&sorted(), 0.5),
         BarStatistic::Sum => values.iter().sum(),
         BarStatistic::Count => values.len() as f64,
@@ -181,7 +199,7 @@ pub fn error_bar(values: &[f64], kind: ErrorBars) -> Option<f64> {
     if values.len() < 2 || kind == ErrorBars::None {
         return None;
     }
-    let mean = values.iter().sum::<f64>() / count;
+    let mean = mean(values);
     let sd = (values
         .iter()
         .map(|value| (value - mean).powi(2))
@@ -194,6 +212,22 @@ pub fn error_bar(values: &[f64], kind: ErrorBars) -> Option<f64> {
         ErrorBars::Se => sd / count.sqrt(),
         ErrorBars::Ci95 => student_t::quantile(0.975, count - 1.0) * sd / count.sqrt(),
     })
+}
+
+/// How far an error bar reaches below and above a bar: as far both ways
+/// around a mean, and around a geometric mean as far as those of the mean
+/// of the logarithms, turned back.
+pub fn error_reach(values: &[f64], shown: ShownStatistic, kind: ErrorBars) -> Option<(f64, f64)> {
+    if shown.statistic != BarStatistic::GeoMean {
+        return error_bar(values, kind).map(|spread| (spread, spread));
+    }
+    let logs = logarithms(values, shown.skip_nonpositive)?;
+    let (centre, spread) = (mean(&logs), error_bar(&logs, kind)?);
+    let value = centre.exp();
+    Some((
+        value - (centre - spread).exp(),
+        (centre + spread).exp() - value,
+    ))
 }
 
 /// Equal-width bin edges spanning the readings, as NumPy's `histogram`: a
@@ -455,6 +489,33 @@ pub fn block_ticks(
 mod tests {
     use super::*;
 
+    fn shown(statistic: BarStatistic) -> ShownStatistic {
+        ShownStatistic {
+            statistic,
+            percentile: Default::default(),
+            skip_nonpositive: false,
+        }
+    }
+
+    #[test]
+    fn geometric_means_take_only_readings_above_zero() {
+        let geometric = shown(BarStatistic::GeoMean);
+        // The logarithms of 1, 10 and 100 are evenly spaced.
+        let value = bar_value(&[1.0, 10.0, 100.0], geometric).unwrap();
+        assert!((value - 10.0).abs() < 1e-12);
+        let (down, up) = error_reach(&[1.0, 10.0, 100.0], geometric, ErrorBars::Sd).unwrap();
+        assert!((down - 9.0).abs() < 1e-9 && (up - 90.0).abs() < 1e-9);
+        let zero = [0.0, 1.0, 100.0];
+        assert_eq!(bar_value(&zero, geometric), None);
+        assert_eq!(error_reach(&zero, geometric, ErrorBars::Sd), None);
+        let left_out = ShownStatistic {
+            skip_nonpositive: true,
+            ..geometric
+        };
+        assert!((bar_value(&zero, left_out).unwrap() - 10.0).abs() < 1e-12);
+        assert_eq!(bar_value(&[0.0, -1.0], left_out), None);
+    }
+
     #[test]
     fn box_statistics_match_matplotlib() {
         // numpy.percentile and matplotlib.cbook.boxplot_stats on the same data.
@@ -472,12 +533,12 @@ mod tests {
     #[test]
     fn bars_and_error_bars() {
         let values = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0];
-        assert_eq!(bar_value(&values, BarStatistic::Mean), Some(5.0));
-        assert_eq!(bar_value(&values, BarStatistic::Median), Some(4.5));
-        assert_eq!(bar_value(&values, BarStatistic::Sum), Some(40.0));
-        assert_eq!(bar_value(&values, BarStatistic::Count), Some(8.0));
-        assert_eq!(bar_value(&values, BarStatistic::Min), Some(2.0));
-        assert_eq!(bar_value(&values, BarStatistic::Max), Some(9.0));
+        assert_eq!(bar_value(&values, shown(BarStatistic::Mean)), Some(5.0));
+        assert_eq!(bar_value(&values, shown(BarStatistic::Median)), Some(4.5));
+        assert_eq!(bar_value(&values, shown(BarStatistic::Sum)), Some(40.0));
+        assert_eq!(bar_value(&values, shown(BarStatistic::Count)), Some(8.0));
+        assert_eq!(bar_value(&values, shown(BarStatistic::Min)), Some(2.0));
+        assert_eq!(bar_value(&values, shown(BarStatistic::Max)), Some(9.0));
         let sd = error_bar(&values, ErrorBars::Sd).unwrap();
         assert!((sd - (32.0f64 / 7.0).sqrt()).abs() < 1e-12);
         let se = error_bar(&values, ErrorBars::Se).unwrap();
