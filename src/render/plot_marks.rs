@@ -315,6 +315,22 @@ pub fn error_reach(values: &[f64], shown: ShownStatistic, kind: ErrorBars) -> Op
     ))
 }
 
+/// Wilson's 95% confidence interval of a share, `count` of `whole`, as
+/// SciPy's `binomtest` and R's `prop.test` without continuity correction.
+pub fn wilson_interval(count: usize, whole: usize) -> (f64, f64) {
+    // The normal distribution's 97.5th percentile.
+    const Z: f64 = 1.959_963_984_540_054;
+    let (count, whole) = (count as f64, whole as f64);
+    let share = count / whole;
+    let square = Z * Z;
+    let centre = (count + square / 2.0) / (whole + square);
+    let reach = Z / (whole + square) * (whole * share * (1.0 - share) + square / 4.0).sqrt();
+    // Exactly at the end where none or all are.
+    let low = if count == 0.0 { 0.0 } else { centre - reach };
+    let high = if count == whole { 1.0 } else { centre + reach };
+    (low, high)
+}
+
 /// Equal-width bin edges spanning the readings, as NumPy's `histogram`: a
 /// single value gets a bin of width one around it.
 pub fn bin_edges(low: f64, high: f64, bins: usize) -> Vec<f64> {

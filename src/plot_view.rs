@@ -142,6 +142,54 @@ macro_rules! choice {
 }
 
 choice! {
+    /// What a bar plot of rows shows of them: how many there are, or their
+    /// share, in percent, of the rows in the bar's category, in its group or
+    /// in its panel.
+    RowShare {
+        Count => "Count",
+        Category => "Share of each category",
+        Group => "Share of each group",
+        All => "Share of everything",
+    }
+}
+
+impl RowShare {
+    /// Whether the shares have one whole in each category, so that groups'
+    /// bars can stack. Each group's shares have a whole of their own.
+    pub fn stacks(self) -> bool {
+        self != Self::Group
+    }
+
+    /// What its value axis holds, and in what unit.
+    pub fn axis(self) -> (String, Option<String>) {
+        match self {
+            Self::Count => ("Count".to_owned(), None),
+            _ => ("Share".to_owned(), Some("%".to_owned())),
+        }
+    }
+}
+
+choice! {
+    /// What stands between the answers of one cell: spaces, as in ODK's
+    /// select-multiple questions, or semicolons, as where their labels are
+    /// written, or commas.
+    AnswerSeparator { Spaces => "Spaces", Semicolons => "Semicolons", Commas => "Commas" }
+}
+
+impl AnswerSeparator {
+    /// The answers in a cell.
+    pub fn split(self, cell: &str) -> impl Iterator<Item = &str> {
+        cell.split(move |letter: char| match self {
+            Self::Spaces => letter.is_whitespace(),
+            Self::Semicolons => letter == ';',
+            Self::Commas => letter == ',',
+        })
+        .map(str::trim)
+        .filter(|answer| !answer.is_empty())
+    }
+}
+
+choice! {
     /// The line where an estimate would mean no effect or difference.
     NoEffect { None => "None", Zero => "At 0 (differences)", One => "At 1 (ratios)" }
 }
@@ -467,6 +515,9 @@ pub struct PlotComponents {
     /// Write how many values each box or bar is of, under its category.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub show_counts: bool,
+    /// What a bar plot of rows shows of them.
+    #[serde(skip_serializing_if = "is_default_choice")]
+    pub row_share: RowShare,
     /// Put an estimates plot's rows along X, with values up Y, rather than
     /// down the plot.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -562,6 +613,7 @@ impl Default for PlotComponents {
             violin: false,
             show_points: false,
             show_counts: false,
+            row_share: RowShare::default(),
             upright_estimates: false,
             no_effect: NoEffect::default(),
             write_estimates: true,
@@ -728,6 +780,22 @@ impl PlotComponents {
         self.stacked_bars && self.bar_style == BarStyle::Bars
     }
 
+    /// Whether a bar plot of rows shows 95% intervals: of shares, in bars
+    /// side by side. They are Wilson's.
+    pub fn shows_share_intervals(&self) -> bool {
+        self.error_bars == ErrorBars::Ci95 && self.takes_share_intervals()
+    }
+
+    /// Whether a bar plot of rows can show them as it is set out.
+    pub fn takes_share_intervals(&self) -> bool {
+        self.row_share != RowShare::Count && !self.stacks_rows()
+    }
+
+    /// Whether a bar plot of rows is set to stack its groups.
+    pub fn stacks_rows(&self) -> bool {
+        self.stacks_bars() && self.row_share.stacks()
+    }
+
     /// Whether a plot type lies on its side: bar plots set horizontal, and
     /// estimates unless set upright.
     pub fn lies_horizontal(&self, plot_type: PlotType) -> bool {
@@ -850,9 +918,31 @@ pub struct PlotGeneral {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub marker: Vec<String>,
+    /// Bar plots only: show how many table rows there are in each category
+    /// and group, or their share as `row_share` sets, such as the share of
+    /// households using each fuel. Needs no `y`; `x` and the groups can be
+    /// of any kind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub count_rows: bool,
+    /// Where rows are counted: a category or grouping column whose cells can
+    /// hold several answers, such as `firewood lpg`, which count under each.
+    #[serde(
+        default,
+        deserialize_with = "axis_columns",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub answers_in: Vec<String>,
+    /// What stands between them.
+    #[serde(default, skip_serializing_if = "is_default_choice")]
+    pub answer_separator: AnswerSeparator,
+    /// Where rows are counted: show blank categories and groups as `No
+    /// answer` rather than leave their rows out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_answer: bool,
     /// What a box, bar or histogram plot takes one value of, such as a
     /// household: the mean of its readings in each category and group. Empty
-    /// to plot every reading.
+    /// to plot every reading. Where rows are counted, what counts once in
+    /// each category and group, however many rows it has.
     #[serde(
         default,
         deserialize_with = "axis_columns",
@@ -892,6 +982,21 @@ impl PlotGeneral {
             .takes_units()
             .then(|| self.unit.first())
             .flatten()
+    }
+
+    /// Whether the plot counts rows rather than show values of `y`.
+    pub fn counts_rows(&self) -> bool {
+        self.count_rows && self.plot_type == PlotType::Bar
+    }
+
+    /// Whether there is anything to plot: a plot not yet set up has no `y`.
+    pub fn is_set(&self) -> bool {
+        !self.y.is_empty() || self.counts_rows()
+    }
+
+    /// Whether X takes a column of this kind.
+    pub fn allows_x(&self, kind: FieldKind) -> bool {
+        self.counts_rows() || self.plot_type.allows_x(kind)
     }
 
     /// An estimates plot's columns of interval ends, low then high.
@@ -1840,6 +1945,7 @@ mod tests {
         let components = serde_json::to_value(PlotComponents::default()).unwrap();
         let general = serde_json::to_value(PlotGeneral::default()).unwrap();
         for name in [
+            "row_share",
             "upright_estimates",
             "no_effect",
             "write_estimates",
@@ -1847,7 +1953,16 @@ mod tests {
         ] {
             assert!(components.get(name).is_none(), "{name}");
         }
-        assert!(general.get("low").is_none() && general.get("high").is_none());
+        for name in [
+            "low",
+            "high",
+            "count_rows",
+            "answers_in",
+            "answer_separator",
+            "no_answer",
+        ] {
+            assert!(general.get(name).is_none(), "{name}");
+        }
         let set = PlotComponents {
             write_estimates: false,
             no_effect: NoEffect::One,

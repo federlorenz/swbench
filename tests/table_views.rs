@@ -2124,6 +2124,10 @@ fn source_local_bins_and_lines_follow_the_clock_going_back() -> anyhow::Result<(
             unit: Vec::new(),
             low: Vec::new(),
             high: Vec::new(),
+            count_rows: false,
+            answers_in: Vec::new(),
+            answer_separator: Default::default(),
+            no_answer: false,
             color: Vec::new(),
         },
         ..PlotSettings::default()

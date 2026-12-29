@@ -13,6 +13,8 @@ pub mod plot_legend;
 pub mod plot_marks;
 pub mod plot_text;
 #[cfg(test)]
+mod reference_counts;
+#[cfg(test)]
 mod reference_marks;
 #[doc(hidden)]
 pub mod reference_renders;
@@ -35,7 +37,7 @@ use crate::{
         arrange_panels, typed_title, BarStatistic, HistogramView, LegendPosition, LineStyle,
         NoEffect, PanelKey, PanelRef, PlotAxes, PlotCanvas, PlotComponents, PlotGeneral,
         PlotLegend, PlotReferences, PlotType, PlotVisual, Reference, ReferenceAxis, ReferenceLine,
-        ScatterView, ShownStatistic,
+        RowShare, ScatterView, ShownStatistic,
     },
     query::display_view_cell,
     records,
@@ -302,6 +304,7 @@ impl PreparedPlot {
                 SeriesData::Values(categories) => SeriesData::Values(categories.clone()),
                 SeriesData::Cells(cells) => SeriesData::Cells(cells.clone()),
                 SeriesData::Estimates(rows) => SeriesData::Estimates(rows.clone()),
+                SeriesData::Counted(counted) => SeriesData::Counted(counted.clone()),
             };
             let band = |paths: &Vec<crate::line_plot::BandPath>| {
                 paths
@@ -1256,6 +1259,13 @@ pub fn y_axis_title(
             "Readings at or below (%)".to_owned()
         }
         PlotType::Histogram => components.scale.label().to_owned(),
+        PlotType::Bar if plot.general.counts_rows() => {
+            let of = plot.general.unit().map_or("rows", |unit| heading(unit));
+            match components.row_share {
+                RowShare::Count => format!("Count of {of}"),
+                _ => format!("Share of {of} (%)"),
+            }
+        }
         PlotType::Bar | PlotType::Paired if components.statistic == BarStatistic::Count => {
             "Count".to_owned()
         }
@@ -1380,7 +1390,18 @@ struct Geometry {
     nonpositive: Nonpositive,
     /// How many values each series has in each category drawn, in place
     /// order, where they are written under it; else empty.
-    counts: Vec<Vec<usize>>,
+    counts: Vec<Vec<String>>,
+    /// Why bars set to stack stand side by side.
+    beside: Option<Beside>,
+}
+
+/// Why a plot that counts rows draws side by side what is set to stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beside {
+    /// The shares of each group have a whole of their own.
+    Groups,
+    /// Some are counted in more than one bar of a category.
+    Repeated,
 }
 
 impl Geometry {
@@ -1390,7 +1411,7 @@ impl Geometry {
         let counts: Vec<String> = series
             .iter()
             .filter_map(|&index| self.counts.get(index)?.get(category))
-            .map(usize::to_string)
+            .cloned()
             .collect();
         (!counts.is_empty()).then(|| format!("n = {}", counts.join(", ")))
     }
@@ -1835,6 +1856,18 @@ impl PreparedPlot {
             .as_deref()
             .and_then(Option::as_ref)
             .map_or_else(Nonpositive::default, |(_, geometry)| geometry.nonpositive)
+    }
+
+    /// What a plot that counts rows leaves out, and why its bars do not
+    /// stack as set, when it was last drawn; None for other plots.
+    pub fn counted(&self) -> Option<(crate::line_plot::LeftOut, Option<Beside>)> {
+        let left_out = self.series.iter().find_map(|line| match &line.data {
+            SeriesData::Counted(counted) => Some(counted.left_out),
+            _ => None,
+        })?;
+        let cached = self.geometry.lock().ok();
+        let geometry = cached.as_deref().and_then(Option::as_ref);
+        Some((left_out, geometry.and_then(|(_, geometry)| geometry.beside)))
     }
 
     /// The geometry for these settings, built once and reused by redraws
@@ -2902,7 +2935,7 @@ fn draw_plot<DB: DrawingBackend>(
             // Labels are measured as drawn, in their own wording.
             let with_count = |label: String, tick: f64| {
                 // A lone box without a category has only its count.
-                let named = !label.is_empty() || geometry.counts.iter().all(|of| of.len() == 1);
+                let named = !label.is_empty() || geometry.counts.iter().all(|of| of.len() <= 1);
                 let count = named
                     .then(|| geometry.count_label(tick.round() as usize, &panel.series))
                     .flatten()
@@ -4095,6 +4128,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -4305,6 +4342,10 @@ mod tests {
             unit: Vec::new(),
             low: Vec::new(),
             high: Vec::new(),
+            count_rows: false,
+            answers_in: Vec::new(),
+            answer_separator: Default::default(),
+            no_answer: false,
             color: Vec::new(),
         };
         let draw = |settings: &PlotSettings, style: &PlotStyle| -> Result<Bitmap> {
@@ -4542,6 +4583,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
@@ -4698,6 +4743,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -4816,6 +4865,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             ..PlotSettings::default()
@@ -4978,6 +5031,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: ["site".to_owned()].into(),
@@ -5144,11 +5201,11 @@ mod tests {
             }
         };
         let boxes = shape(&of_households, &settings.components, false)?;
-        assert_eq!(boxes.counts, [[8, 5]]);
+        assert_eq!(boxes.counts, [["8", "5"]]);
         assert_eq!(points(&boxes.marks[0]), [8, 5]);
         assert_eq!(
             shape(&of_readings, &every.components, false)?.counts,
-            [[320, 161]]
+            [["320", "161"]]
         );
         // The household at 0 has no place on a log axis.
         let logged = shape(&of_households, &settings.components, true)?;
@@ -6015,6 +6072,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: ["arm".to_owned()].into(),
@@ -6154,6 +6215,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
@@ -6333,6 +6398,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -6687,6 +6756,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -6810,6 +6883,10 @@ mod tests {
                     unit: Vec::new(),
                     low: Vec::new(),
                     high: Vec::new(),
+                    count_rows: false,
+                    answers_in: Vec::new(),
+                    answer_separator: Default::default(),
+                    no_answer: false,
                     color: Vec::new(),
                 },
                 groups: [group.to_owned()].into(),
@@ -6895,6 +6972,10 @@ mod tests {
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
@@ -7093,6 +7174,10 @@ mod tests {
             unit: Vec::new(),
             low: Vec::new(),
             high: Vec::new(),
+            count_rows: false,
+            answers_in: Vec::new(),
+            answer_separator: Default::default(),
+            no_answer: false,
             color: Vec::new(),
         };
         let axes = |x: (&str, &str), y: (&str, &str)| PlotAxes {
@@ -7357,6 +7442,10 @@ optional = true
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: vec!["gps_PM2.5".into()],
             },
             ..PlotSettings::default()
@@ -7730,6 +7819,10 @@ optional = true
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             ..PlotSettings::default()
@@ -7907,6 +8000,10 @@ optional = true
                 unit: Vec::new(),
                 low: Vec::new(),
                 high: Vec::new(),
+                count_rows: false,
+                answers_in: Vec::new(),
+                answer_separator: Default::default(),
+                no_answer: false,
                 color: Vec::new(),
             },
             ..PlotSettings::default()

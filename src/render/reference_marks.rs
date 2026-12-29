@@ -219,7 +219,11 @@ fn plots_draw_what_the_reference_works_out() {
             .unwrap_or_else(|error| panic!("{}: {error:#}", plot.name));
         assert_eq!(shape.marks.len(), plot.series.len(), "{}", plot.name);
         for (index, (marks, expected)) in shape.marks.iter().zip(&plot.series).enumerate() {
-            let counts = shape.counts.get(index).map(Vec::as_slice);
+            let counts: Option<Vec<usize>> = shape
+                .counts
+                .get(index)
+                .map(|of| of.iter().map(|n| n.parse().unwrap()).collect());
+            let counts = counts.as_deref();
             let mut found = drawn(marks, &view.plot.series[index], &plot.name, counts);
             let mut expected = expected.clone();
             if matches!(marks, Marks::Map(_)) {

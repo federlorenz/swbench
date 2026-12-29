@@ -11,7 +11,8 @@ use crate::{
     model::{Document, Revision, Source},
     plot_view::{
         BarStatistic, ErrorBand, EventSource, HistogramScale, MapMarks, NoEffect, PairSummary,
-        PlotAxes, PlotSettings, PlotType, ReferenceAxis, ScatterFit, ScatterView, ShownStatistic,
+        PlotAxes, PlotSettings, PlotType, ReferenceAxis, RowShare, ScatterFit, ScatterView,
+        ShownStatistic,
     },
     project,
     query::{table_field_kinds, ViewIndex},
@@ -395,6 +396,10 @@ impl ExportRecord {
             out.add(indent, line);
         }
         let mut fields: Vec<&String> = Vec::new();
+        // Rows counted by group have blank groups left out, and with blanks
+        // shown only those of the column that counts once.
+        let counts = general.counts_rows();
+        let groups = plot.groups.iter().filter(|_| counts && !general.no_answer);
         for field in general
             .x
             .iter()
@@ -402,6 +407,8 @@ impl ExportRecord {
             .chain(&general.y)
             .chain(general.unit())
             .chain(general.interval())
+            .filter(|field| !(counts && general.no_answer) || general.unit() == Some(*field))
+            .chain(groups)
         {
             if !fields.contains(&field) {
                 fields.push(field);
@@ -1337,10 +1344,13 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
     columns("Grouped by", &groups);
     columns("Panels by", &panels);
     if let Some(unit) = general.unit() {
-        lines.push(format!(
-            "One value per {}: the mean of its readings in each category and group",
-            listed(std::slice::from_ref(unit))
-        ));
+        let unit = listed(std::slice::from_ref(unit));
+        lines.push(match general.counts_rows() {
+            true => format!("Each {unit} counts once in each category and group"),
+            false => {
+                format!("One value per {unit}: the mean of its readings in each category and group")
+            }
+        });
     }
     let statistic = |shown: ShownStatistic| shown.label().to_lowercase();
     match plot_type {
@@ -1365,6 +1375,36 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
             ));
             if !components.outliers && !components.show_points {
                 lines.push("Values beyond the whiskers are not shown".into());
+            }
+        }
+        PlotType::Bar if general.counts_rows() => {
+            let style = components.bar_style.label();
+            let of = match general.unit().is_some() {
+                true => "those counted",
+                false => "the rows",
+            };
+            lines.push(match components.row_share {
+                RowShare::Count => format!("{style} show how many there are"),
+                RowShare::Category => {
+                    format!("{style} show the percentage of {of} in each category")
+                }
+                RowShare::Group => format!("{style} show the percentage of {of} in each group"),
+                RowShare::All => format!("{style} show the percentage of all {of} in the panel"),
+            });
+            if components.shows_share_intervals() {
+                lines.push("Error bars: 95% confidence interval (Wilson's)".into());
+            }
+            if !general.answers_in.is_empty() {
+                lines.push(format!(
+                    "Several answers in {}, separated by {}: a row counts under each",
+                    listed(&general.answers_in),
+                    general.answer_separator.label().to_lowercase()
+                ));
+            } else if components.stacks_rows() {
+                lines.push("Groups are stacked".into());
+            }
+            if general.no_answer {
+                lines.push("Blanks are shown as No answer".into());
             }
         }
         PlotType::Bar => {
@@ -1514,13 +1554,19 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
             }
         }
     }
-    if components.draws_points(plot_type) {
+    if components.draws_points(plot_type) && !general.counts_rows() {
         lines.push("Each value is drawn as a point, spread sideways where many are alike".into());
     }
     if components.show_counts && matches!(plot_type, PlotType::Box | PlotType::Bar) {
-        lines.push("n: how many values each box or bar is of".into());
+        lines.push(match general.counts_rows() {
+            true if components.row_share == RowShare::Group => {
+                "n: how many each category has of each group's".into()
+            }
+            true => "n: how many each category has over its groups, each once".into(),
+            false => "n: how many values each box or bar is of".into(),
+        });
     }
-    if components.shows_geometric_mean(plot_type) {
+    if components.shows_geometric_mean(plot_type) && !general.counts_rows() {
         lines.push(
             match components.skip_nonpositive {
                 true => "Readings at or below zero are left out of geometric means",

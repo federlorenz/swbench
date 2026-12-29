@@ -1,0 +1,116 @@
+hhid,arm,village,fuels,stoves
+H00,Stove,Bem,lpg electricity,
+H00,Stove,Bem,charcoal,10
+H00,Stove,Bem,lpg charcoal lpg,2
+H01,Control,,,2
+H01,Control,,firewood,1
+H01,Control,,lpg,2
+H02,Control,Cole,electricity lpg,3
+H02,,Cole,lpg firewood,
+H02,Control,Cole,electricity lpg,3
+H03,Stove,Bem,electricity,2
+H03,Stove,Bem,firewood firewood,10
+H03,Stove,Bem,firewood,1
+H04,Stove,Cole,electricity charcoal lpg electricity,10
+H04,Stove,Cole,,2
+H04,Stove,Cole,electricity firewood electricity,2
+H05,Stove,Ajo,electricity lpg,1
+H06,Control,Ajo,charcoal electricity,2
+,,Bem,lpg firewood charcoal,2
+H07,Control,Bem,lpg firewood,
+,Stove,,firewood firewood,2
+H08,Stove,,,2
+H08,Stove,,firewood,10
+H09,Control,Cole,firewood lpg charcoal,3
+,Control,Bem,electricity firewood lpg,3
+H10,Control,Bem,charcoal,1
+,Stove,Cole,electricity firewood lpg,2
+H11,Stove,Cole,electricity firewood,10
+H12,Stove,Ajo,firewood charcoal firewood,10
+H12,Stove,Ajo,firewood charcoal,1
+H12,Stove,Ajo,,1
+H13,Control,Bem,,
+H13,Control,Bem,firewood,2
+H14,Control,Ajo,lpg electricity charcoal firewood,10
+H15,Control,Ajo,,2
+H15,Control,Ajo,electricity,2
+H15,Control,Ajo,electricity charcoal electricity,
+H16,Stove,Cole,electricity,10
+H17,Control,Bem,firewood lpg electricity,1
+H18,Stove,,electricity lpg,10
+H18,,,electricity firewood,3
+H19,Control,Cole,electricity lpg,3
+H20,Stove,Cole,,2
+H21,Stove,Cole,electricity charcoal,3
+H21,Stove,Cole,electricity charcoal,3
+H22,Stove,Ajo,electricity lpg,
+H23,Stove,Cole,firewood,
+H23,Stove,Cole,lpg,2
+H23,Stove,Cole,lpg,2
+H24,Control,,electricity,2
+H25,,Bem,,1
+H26,Stove,,,1
+H26,Stove,,lpg charcoal,2
+H27,Control,Bem,,2
+H28,Stove,Cole,charcoal charcoal,
+H28,Stove,Cole,lpg,1
+H28,Stove,Cole,charcoal,10
+H29,Control,Cole,electricity charcoal,1
+H29,Control,Cole,electricity charcoal firewood,2
+H30,Control,Bem,,2
+H31,Control,Cole,firewood charcoal,10
+H31,Control,Cole,,2
+H32,Stove,,charcoal,2
+H32,Stove,,charcoal lpg,1
+H32,Stove,,electricity charcoal,1
+H33,Stove,Ajo,,3
+H34,Control,Cole,lpg firewood,1
+H35,Stove,Ajo,lpg charcoal,3
+H35,Stove,Ajo,charcoal,2
+H35,Stove,Ajo,lpg charcoal,10
+H36,Stove,Bem,electricity lpg,10
+H37,Stove,Cole,,10
+H37,Stove,Cole,charcoal,3
+H38,Stove,Cole,lpg,1
+H39,Control,Ajo,lpg firewood charcoal electricity,2
+H39,,Ajo,lpg firewood,3
+H39,Control,Ajo,lpg firewood,2
+H40,Stove,Cole,firewood electricity,10
+H41,Control,Bem,lpg,2
+H41,Control,Bem,lpg charcoal,2
+H41,Control,Bem,lpg charcoal,2
+H42,Stove,Bem,,10
+H43,Stove,Bem,electricity charcoal,10
+H44,Control,Ajo,,1
+H45,Control,Ajo,firewood charcoal,
+H45,Control,Ajo,firewood charcoal electricity,3
+H46,,,lpg charcoal,3
+H47,Control,Bem,firewood electricity,1
+H48,Control,Ajo,,2
+H48,Control,Ajo,,10
+H49,Stove,Ajo,charcoal,3
+H49,,Ajo,electricity,1
+H49,Stove,Ajo,charcoal electricity lpg,2
+H50,Stove,,electricity,2
+H50,Stove,,lpg electricity,
+H50,Stove,,electricity,2
+H51,Stove,Cole,lpg charcoal firewood,10
+H51,Stove,Cole,charcoal,2
+H51,Stove,Cole,lpg charcoal,1
+H52,,,firewood charcoal,2
+H52,,,firewood charcoal,2
+H53,Stove,Cole,firewood lpg,3
+H53,Stove,Cole,firewood,2
+H53,Stove,Cole,firewood lpg electricity,10
+H54,Control,Cole,lpg,3
+H54,Control,Cole,lpg charcoal lpg,2
+H54,Control,Cole,lpg charcoal lpg,1
+H55,Stove,Bem,lpg firewood,
+H56,Control,,lpg firewood,3
+H56,,,lpg firewood charcoal,1
+H57,Stove,Ajo,charcoal firewood,1
+H57,Stove,Ajo,charcoal electricity,
+H58,Stove,Bem,firewood electricity,
+H59,Control,,electricity charcoal,10
+H59,Control,,electricity charcoal firewood,3
+H59,Control,,electricity charcoal,2
