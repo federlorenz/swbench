@@ -522,6 +522,15 @@ fn scatter(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -
             ScatterFit::None => None,
             ScatterFit::Linear => LinearFit::new(points, false),
             ScatterFit::Origin => LinearFit::new(points, true),
+            ScatterFit::Deming => LinearFit::deming(points, components.error_ratio()?),
+        };
+        let band = fit
+            .filter(|_| components.fit_band)
+            .and_then(|fit| fit.uncertainty(points))
+            .map(Box::new);
+        let trend = match components.trend {
+            true => crate::scatter_fit::trend(points, components.trend_span)?,
+            false => None,
         };
         let agreement = agreement_view.then(|| Agreement::new(raw)).flatten();
         // Of the points as measured, in either view.
@@ -555,6 +564,8 @@ fn scatter(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -
             colored,
             density: density.then(Vec::new),
             fit,
+            band,
+            trend,
             agreement,
             errors,
             x_span: x,

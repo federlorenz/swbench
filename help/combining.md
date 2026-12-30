@@ -105,5 +105,5 @@ A row never takes its own source's readings. Readings come from the whole datase
 
 Match before aggregating, on each reading. To compare hourly means, match first and then aggregate both columns by the hour. With the two side by side:
 
-- A **Scatter** plot with the reference on X and the sensor on Y, a **Fitted line** and **Write bias, MAE and RMSE of Y − X**, shows how well they agree; its **Bland–Altman** view shows whether the difference depends on the level, and **Colour by** whether it depends on something else, such as humidity or the date. See **Plot types**.
+- A **Scatter** plot with the reference on X and the sensor on Y, a **Fitted line** (**Deming** if the reference is noisy too) and **Write bias, MAE and RMSE of Y − X**, shows how well they agree; its **Bland–Altman** view shows whether the difference depends on the level, and **Colour by** whether it depends on something else, such as humidity or the date. See **Plot types**.
 - A calculated column such as `PM - outdoor_PM` gives the difference, or `PM / outdoor_PM` the indoor/outdoor ratio. See **Calculated columns**.

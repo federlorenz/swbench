@@ -1129,6 +1129,39 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
                 }
             }
         }
+        // Every band beneath every line.
+        for &index in panel_series {
+            let Marks::Points(Scatter {
+                band: Some(band),
+                x_span,
+                ..
+            }) = &geometry.marks[index]
+            else {
+                continue;
+            };
+            let (from, to) = (x_span.0.max(window.x.0), x_span.1.min(window.x.1));
+            if from >= to {
+                continue;
+            }
+            let (path, spreads): (Vec<_>, Vec<_>) = (0..=100)
+                .map(|step| {
+                    let x = from + (to - from) * f64::from(step) / 100.0;
+                    ((x, None), Some(band.at(x)))
+                })
+                .unzip();
+            let opacity = style.series.band_opacity.unwrap_or(components.band_opacity);
+            let fill = marks[index].color.mix(f64::from(opacity) / 100.0).filled();
+            for polygon in band_polygons(&path, &spreads, &window) {
+                let polygon = envelope(
+                    polygon
+                        .iter()
+                        .map(|&(x, low, high)| (to_pixel(x, low), to_pixel(x, high)))
+                        .collect(),
+                );
+                area.draw(&Polygon::new(polygon, fill))
+                    .map_err(draw_error)?;
+            }
+        }
         for &index in panel_series {
             let Marks::Points(scatter) = &geometry.marks[index] else {
                 continue;
@@ -1167,12 +1200,28 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
                     }
                 }
             }
+            // Halos keep the lines clear of the points beneath, and lie
+            // under both lines, which often run together.
+            let trend_line = Stroke {
+                color: opaque(color),
+                width: 2.0,
+                dash: Dash::Dashed,
+            }
+            .styled(&[&style.scatter.trend]);
+            let trend: Vec<Vec<_>> = window
+                .polyline(scatter.trend.as_deref().unwrap_or_default())
+                .iter()
+                .map(|piece| piece.iter().map(|&(x, y)| to_pixel(x, y)).collect())
+                .collect();
+            let halo = Stroke::new(opaque(background), trend_line.width + 2.0);
+            for piece in &trend {
+                halo.draw(area, piece, pixel_scale)?;
+            }
             if let Some(fit) = scatter.fit {
                 let (x0, x1) = scatter.x_span;
                 if let Some((a, b)) = window.segment((x0, fit.at(x0)), (x1, fit.at(x1))) {
                     let ends = [to_pixel(a.0, a.1), to_pixel(b.0, b.1)];
                     let fit = Stroke::new(opaque(color), 2.0).styled(&[&style.scatter.fit]);
-                    // A halo keeps the line clear of the points beneath.
                     let width = fit.pixels(pixel_scale);
                     area.draw(&PathElement::new(
                         ends,
@@ -1186,6 +1235,9 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
                         fit.draw(area, &ends, pixel_scale)?;
                     }
                 }
+            }
+            for piece in &trend {
+                trend_line.draw(area, piece, pixel_scale)?;
             }
         }
         Ok(())
@@ -1476,6 +1528,11 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
                                     .fit
                                     .filter(|_| written)
                                     .map(|fit| fit.summary_on(axes.x_log, axes.y_log)),
+                                scatter
+                                    .band
+                                    .as_ref()
+                                    .filter(|_| written)
+                                    .map(|band| band.summary()),
                                 scatter.errors.map(|errors| errors.summary()),
                             ]
                             .into_iter()

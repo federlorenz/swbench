@@ -13,7 +13,9 @@ use sensor_workbench::{
         DatasetLink, LinkColumn, LinkPair, LinkRule, Several,
     },
     model::{Config, Document, Revision, IDENTIFIER},
-    plot_view::{PlotAxes, PlotComponents, PlotEdit, PlotGeneral, PlotType},
+    plot_view::{
+        PlotAxes, PlotComponents, PlotEdit, PlotGeneral, PlotType, ScatterFit, ScatterMarks,
+    },
     project,
     projects::Project,
     table_view::{
@@ -276,6 +278,53 @@ fn a_plot_says_what_it_leaves_out() {
         ],
     );
     assert!(!bars.contains("At or below zero"), "{bars}");
+    // A scatter plot says how its line was fitted, and what its colours show.
+    let scatter = PlotGeneral {
+        plot_type: PlotType::Scatter,
+        x: vec!["m_pm".into()],
+        y: vec!["m_pm".into()],
+        point_color: vec!["timestamp".into()],
+        ..PlotGeneral::default()
+    };
+    let mut fits = PlotComponents {
+        fit: ScatterFit::Deming,
+        error_ratio: "4".into(),
+        fit_band: true,
+        trend: true,
+        ..PlotComponents::default()
+    };
+    history
+        .push(plot(PlotEdit::General { settings: scatter }))
+        .unwrap();
+    history
+        .push(plot(PlotEdit::Components {
+            settings: Box::new(fits.clone()),
+        }))
+        .unwrap();
+    let coloured = of(&history);
+    has(
+        &coloured,
+        &[
+            "Coloured by: Datetime",
+            "Line fitted: Deming's method, for errors in both X and Y, with the variance of Y's \
+             errors 4 times that of X's",
+            "Band: the fitted line's 95% confidence interval, taking the points as independent \
+             of each other",
+            "Smooth trend: LOWESS over the nearest 67% of the points",
+        ],
+    );
+    fits.scatter_marks = ScatterMarks::Density;
+    history
+        .push(plot(PlotEdit::Components {
+            settings: Box::new(fits),
+        }))
+        .unwrap();
+    let dense = of(&history);
+    has(
+        &dense,
+        &["Shown as density: how many points fall in each of 50 × 50 cells over their range"],
+    );
+    assert!(!dense.contains("Coloured by"), "{dense}");
     // Estimates go on it as the table has them.
     for edit in [
         plot(PlotEdit::General {

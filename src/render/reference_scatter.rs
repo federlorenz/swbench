@@ -318,6 +318,9 @@ fn a_scatter_plot_keeps_its_legend_for_its_groups_lines() -> Result<()> {
     assert!(lines(&components, vec![1, 2].into_iter()));
     assert!(!lines(&components, vec![1, 1].into_iter()));
     components.fit = ScatterFit::None;
+    components.trend = true;
+    assert!(lines(&components, vec![2].into_iter()));
+    components.trend = false;
     components.scatter_view = ScatterView::Agreement;
     assert!(lines(&components, vec![2].into_iter()));
     Ok(())
@@ -358,7 +361,7 @@ fn how_coloured_points_and_density_look() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let revision = import(&Path::new(FOLDER).join("points.csv"), temp.path())?;
     let room = field("room");
-    for name in ["value", "panels", "agreement"] {
+    for name in ["value", "panels", "agreement", "deming", "trend"] {
         let mut look = scatter(name);
         look.groups = [room.clone()].into();
         look.legend.show = true;
@@ -376,12 +379,38 @@ fn how_coloured_points_and_density_look() -> Result<()> {
                 look.components.log_density = true;
                 panel.push(room.clone());
             }
+            "deming" => {
+                look.components.fit = ScatterFit::Deming;
+                look.components.error_ratio = "4".into();
+                look.components.fit_band = true;
+            }
+            // On cells and log axes, in one group.
+            "trend" => {
+                look.groups.clear();
+                look.components.scatter_marks = ScatterMarks::Density;
+                look.components.fit = ScatterFit::Linear;
+                look.components.fit_band = true;
+                look.components.trend = true;
+                look.axes.x_log = true;
+                look.axes.y_log = true;
+            }
             _ => {
                 look.components.scatter_marks = ScatterMarks::Density;
                 look.components.density_cells = 25;
             }
         }
-        let plot = prepared(temp.path(), &revision, &look, (false, false))?;
+        let mut plot = prepared(temp.path(), &revision, &look, (false, false))?;
+        if name == "deming" {
+            // Few enough for the band to show.
+            let table = TableHistory::new(TableLayout::Full).settings()?;
+            let mut series = prepare_plot(temp.path(), &revision, &table, &look)?;
+            for series in &mut series {
+                if let crate::line_plot::SeriesData::Points(points) = &mut series.data {
+                    points.truncate(12);
+                }
+            }
+            plot = PreparedPlot::new(series, look.general.clone(), Vec::new()).into();
+        }
         let colors = series_colors(&plot, &panel, &mut SeriesColors::default())?;
         let figure = Figure {
             plot: &plot,

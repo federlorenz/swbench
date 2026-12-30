@@ -37,11 +37,23 @@ One numeric column against another, a marker per reading: for comparing a sensor
 
 [[demo: Help: PM2.5 against temperature]]
 
-- **Fitted line**: a least-squares line through each group's points, `y = ax + b` or through zero (`y = ax`). **Write equation and R² in the plot** lists each group's equation, R² and point count.
+- **Fitted line**: a straight line through each group's points. **Least squares** (`y = ax + b`, or through zero, `y = ax`) takes X as exact, as with a reference instrument; **Deming** allows for errors in both (see below). **Write equation and R² in the plot** lists each group's equation, R² and point count.
+- **95% confidence band** shades how uncertain the line itself is, and writes its slope's and intercept's intervals with the equation. It takes the points as independent of each other. Readings minutes apart are not, so the band comes out too narrow: aggregate them first, such as to one value per household or day.
+- **Smooth trend (LOWESS)** draws a dashed curve that follows the points without assuming a shape. Where it leaves the straight line, a straight line does not suit the points. **Share of points for each part** makes it smoother or more detailed.
 - **1:1 line (Y = X)**: a dashed line where the two agree.
 - **Show → Bland–Altman** plots each point's mean of X and Y against Y − X, with the mean difference (bias) and the limits of agreement (bias ± 1.96 standard deviations).
 - **Write bias, MAE and RMSE of Y − X** lists, for each group, how far Y is from X: the mean difference (bias), the mean absolute difference (MAE) and the root mean square difference (RMSE), in Y's unit. Put the sensor on Y and the reference on X to evaluate a sensor; with **Match readings** the two can come from different monitors.
 - Markers' shape, size and opacity are set under **Style → Series** (**Marker**, **Marker size**, **Opacity**); translucent markers darken where readings pile up.
+
+### When both sensors have errors
+
+Least squares takes X as exact. When X is also noisy, as when two low-cost sensors are compared, the line comes out too flat. **Fitted line → Deming** allows for errors in both, but needs to be told how large they are: the **Error variance ratio, Y ÷ X**, the variance of Y's measurement errors divided by that of X's.
+
+- `1`: both are equally noisy, such as two units of one model.
+- `4`: Y's errors are twice as large as X's (2² = 4).
+- To find it, run two units of each sensor side by side. The variance of the differences between two units, halved, is that sensor's error variance.
+
+SWBench asks for the ratio, never assumes one, and writes it beside the equation. On log axes it is the ratio for the logs of the readings, so `1` means the same percentage error in both. Give it in papers too, as the slope depends on it.
 
 ### Points coloured by a column
 

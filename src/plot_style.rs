@@ -666,6 +666,9 @@ pub struct BoxStyle {
 pub struct ScatterStyle {
     #[serde(skip_serializing_if = "is_default")]
     pub fit: LineLook,
+    /// The smooth trend.
+    #[serde(skip_serializing_if = "is_default")]
+    pub trend: LineLook,
     /// Y = X, or no difference in an agreement plot.
     #[serde(skip_serializing_if = "is_default")]
     pub identity: LineLook,
@@ -889,7 +892,7 @@ over_fields! {
     SeriesStyle { palette, all, each, order, band_opacity, outline }
     PointLook { color, fill, marker, size }
     BoxStyle { whiskers, median, outliers, means }
-    ScatterStyle { fit, identity, bias, limits, summary }
+    ScatterStyle { fit, trend, identity, bias, limits, summary }
     ColorBarStyle { frame, labels, numbers, title }
     HeatmapStyle { colormap, edges, values, color_bar }
     ReferenceStyle { width, labels, range_opacity }

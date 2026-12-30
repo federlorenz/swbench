@@ -1541,7 +1541,27 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
             if components.fit != ScatterFit::None {
                 lines.push(format!(
                     "Line fitted: {}",
-                    components.fit.label().to_lowercase()
+                    match components.fit {
+                        ScatterFit::Deming => format!(
+                            "Deming's method, for errors in both X and Y, with the variance of \
+                             Y's errors {} times that of X's",
+                            components.error_ratio.trim()
+                        ),
+                        fit => fit.label().to_lowercase(),
+                    }
+                ));
+                if components.fit_band {
+                    lines.push(
+                        "Band: the fitted line's 95% confidence interval, taking the points as \
+                         independent of each other"
+                            .into(),
+                    );
+                }
+            }
+            if components.trend {
+                lines.push(format!(
+                    "Smooth trend: LOWESS over the nearest {}% of the points",
+                    components.trend_span
                 ));
             }
         }

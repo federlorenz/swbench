@@ -278,13 +278,32 @@ demo's views or how plots are drawn, draw them again with
      all of them together, so 100 coincident readings look darker than one.
      For comparing a sensor with a reference (reference on X, sensor on Y),
      **1:1 line** draws a dashed line where Y equals X, and **Fitted line**
-     draws a least-squares line through each group's points, either
-     `y = ax + b` or through zero (`y = ax`). **Write equation and R² in the
+     draws a line through each group's points: by least squares, either
+     `y = ax + b` or through zero (`y = ax`), or by Deming's method. **Write equation and R² in the
      plot** lists each group's equation, R² and point count in its colour in
      the top-left corner (bottom right when an inside legend takes the top
      left). R² is the squared correlation for an ordinary fit; for a fit
      through zero it is measured against zero, as Excel and R's
-     `lm(y ~ 0 + x)` report it. **Show → Bland–Altman** plots each point's
+     `lm(y ~ 0 + x)` report it, and for a Deming fit it is the squared
+     correlation. **Deming** allows for errors in both X and Y: it
+     minimizes the squared distances of the points from the line, with
+     those along Y divided by the **Error variance ratio, Y ÷ X**, the
+     variance of Y's measurement errors over that of X's. The ratio is
+     typed, never assumed, and is written with the equation; on log axes it
+     is that of the logs' errors. A Deming fit is not offered in the
+     Bland–Altman view, where the errors along the two axes go together.
+     **95% confidence band** shades the interval of the line's height at
+     each X (not of single points), with Student's t, and writes the
+     slope's and intercept's intervals. For least squares it is worked out
+     from the residuals; for a Deming fit by leaving out each point in turn
+     (the jackknife). Both take the points as independent,
+     so for readings close in time the band is too narrow. **Smooth trend**
+     draws Cleveland's LOWESS as a dashed line: around each X, a straight
+     line fitted to the nearest points (**Share of points for each part**,
+     67% at first), nearer ones counting more, with three more rounds in
+     which outliers count less. As in R's `lowess`, it is worked out at
+     points a hundredth of the range of X apart and joined by straight
+     lines. On log axes the band and the trend are of the logs. **Show → Bland–Altman** plots each point's
      mean of X and Y against Y − X instead, with each group's mean difference
      (bias) as a solid line and its limits of agreement, bias ± 1.96 sample
      standard deviations of the differences, as dashed lines kept in view;
@@ -937,10 +956,11 @@ demo's views or how plots are drawn, draw them again with
        lines; outliers and means as markers with an edge, fill, shape and
        size (a transparent fill leaves a marker hollow). Outliers and means
        show when ticked under **Components**.
-     - **Fit and agreement lines** (scatter): the fit line, the Y = X line
-       (no difference in an agreement plot), the mean difference and the
-       limits of agreement, and the fit summary's text. A line or summary
-       row left without a colour takes its series' colour.
+     - **Fit and agreement lines** (scatter): the fit line, the smooth
+       trend, the Y = X line (no difference in an agreement plot), the mean
+       difference and the limits of agreement, and the fit summary's text.
+       A line or summary row left without a colour takes its series'
+       colour.
      - **Heatmap cells**: the colour map, edges between cells (none until
        set), and the values written in cells (dark on light cells and light
        on dark, unless given a colour).
