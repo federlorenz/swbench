@@ -17,9 +17,9 @@ use crate::{
         heatmap_axis, interval_of, numerical, AnswerSeparator, BarOrder, BarStatistic, BarStyle,
         ErrorBand, ErrorBars, EventSettings, EventSource, HistogramBasis, HistogramLayout,
         HistogramScale, HistogramView, LegendPosition, LineStyle, MapMarks, NoEffect, PairSummary,
-        PanelGrid, PlotAxes, PlotComponents, PlotEdit, PlotGeneral, PlotLegend, PlotPanel,
-        PlotReferences, PlotSettings, PlotType, PlotVisual, ReferenceAxis, ReferenceLine, RowOrder,
-        RowShare, ScatterFit, ScatterMarks, ScatterView, SizeUnit,
+        PanelGrid, PlotAxes, PlotComponents, PlotEdit, PlotGeneral, PlotLegend, PlotNote,
+        PlotNotes, PlotPanel, PlotReferences, PlotSettings, PlotType, PlotVisual, ReferenceAxis,
+        ReferenceLine, RowOrder, RowShare, ScatterFit, ScatterMarks, ScatterView, SizeUnit,
     },
     table_view::{Percentile, TableEdit},
 };
@@ -193,6 +193,20 @@ pub(super) struct Controls {
     style_item: StyleItem,
 }
 
+impl Controls {
+    /// The notes in the form, and as applied.
+    pub(super) fn notes(&self) -> (&PlotNotes, &PlotNotes) {
+        (&self.draft.notes, &self.applied.notes)
+    }
+
+    /// Give a note in the form its position.
+    pub(super) fn put_note(&mut self, index: usize, note: PlotNote) {
+        if let Some(place) = self.draft.notes.notes.get_mut(index) {
+            *place = note;
+        }
+    }
+}
+
 impl Section {
     /// The sidebar section that makes this kind of plot step.
     pub(super) fn of(edit: &PlotEdit) -> Self {
@@ -297,6 +311,12 @@ impl Controls {
     /// Fill the edit's section of the sidebar with the edit's own settings,
     /// to change it before applying it again.
     pub(super) fn show_step(&mut self, edit: &PlotEdit) {
+        // A drag was never in the form: undoing it leaves the notes as they
+        // are drawn, ready to be dragged again.
+        if matches!(edit, PlotEdit::Notes { settings } if settings.only_moves(&self.applied.notes))
+        {
+            return;
+        }
         edit.apply(&mut self.draft);
     }
 
@@ -2624,6 +2644,7 @@ impl Desktop {
         };
         let idle = self.job.is_none();
         let mut show_plot = false;
+        let showing_plot = self.table_display() == super::ViewDisplay::Plot;
         if self.table_display() == super::ViewDisplay::Table {
             ui.horizontal_wrapped(|ui| {
                 ui.strong("Plot");
@@ -2713,6 +2734,9 @@ impl Desktop {
         } else {
             Default::default()
         };
+        let can_place = showing_plot && display.takes_notes(view);
+        let placing = display.note_mouse.placing;
+        let mut placing = placing.filter(|&(of, _)| of == view).map(|(_, note)| note);
         let categories = display.plot_categories(view);
         let nonpositive = display
             .nonpositive(view)
@@ -3023,6 +3047,7 @@ impl Desktop {
                                 && matches!(plot_type, PlotType::Line | PlotType::Timeline),
                             drawn: &notes_drawn,
                             panels: &panel_values,
+                            can_place,
                             text: (
                                 style.text.font.unwrap_or(applied.visual.font),
                                 applied.visual.tick_label_size,
@@ -3032,7 +3057,7 @@ impl Desktop {
                             ),
                         };
                         let notes = &mut controls.draft.notes;
-                        notes_form::controls(ui, &on, &applied.notes, notes);
+                        notes_form::controls(ui, &on, &applied.notes, notes, &mut placing);
                         let valid = notes.validate();
                         if let Err(error) = &valid {
                             ui.colored_label(ui.visuals().error_fg_color, error.to_string());
@@ -3286,6 +3311,9 @@ impl Desktop {
                 self.show_error(error);
             }
         }
+        if notes_open {
+            self.open.plot_display.note_mouse.placing = placing.map(|note| (view, note));
+        }
         if show_plot {
             self.cycle_view_display(view);
         }
@@ -3320,6 +3348,25 @@ mod tests {
             .filter(|&&section| controls.unapplied(section))
             .count();
         assert_eq!(unapplied, 2);
+        // Undoing what was typed leaves it in the form; undoing a drag does
+        // not, so that the notes can be dragged again.
+        let mut dragged = Controls::default();
+        let notes = |text: &str, x: &str| PlotEdit::Notes {
+            settings: PlotNotes {
+                notes: vec![PlotNote {
+                    text: text.into(),
+                    x: x.into(),
+                    y: "1".into(),
+                    ..PlotNote::default()
+                }],
+            },
+        };
+        notes("Lit", "1").apply(&mut dragged.applied);
+        dragged.discard(Section::Notes);
+        dragged.show_step(&notes("Lit", "5"));
+        assert!(!dragged.unapplied(Section::Notes));
+        dragged.show_step(&notes("Out", "5"));
+        assert!(dragged.unapplied(Section::Notes));
         assert!(controls.unapplied(Section::Legend) && controls.unapplied(Section::Grouping));
         controls.discard(Section::Legend);
         assert!(!controls.unapplied(Section::Legend) && controls.unapplied(Section::Grouping));

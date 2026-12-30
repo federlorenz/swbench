@@ -7,6 +7,7 @@ mod events;
 mod geometry;
 mod layout;
 mod map_marks;
+mod note_moves;
 mod notes;
 #[cfg(test)]
 mod notes_drawn;
@@ -33,6 +34,7 @@ pub mod styled;
 pub mod time_ticks;
 use geometry::geometry;
 pub use geometry::{ordered_categories, plot_categories};
+pub use note_moves::{MovedNote, NoteGrip, NotesPanel, NotesShown, PlacedNote};
 pub use notes::NoteDrawn;
 
 use self::{
@@ -1033,8 +1035,9 @@ pub struct PanelLayout<'a> {
     /// Where to report each panel's drawn X and Y ranges, in plot units
     /// (log10 on a log axis), after typed limits and a map's proportions.
     pub drawn_ranges: Option<&'a std::cell::RefCell<Vec<DrawnRange>>>,
-    /// Where to report what became of each note.
-    pub notes: Option<&'a std::cell::RefCell<Vec<NoteDrawn>>>,
+    /// Where to report what became of each note, and the panels to move them
+    /// on.
+    pub notes: Option<&'a std::cell::RefCell<NotesShown>>,
 }
 
 /// A panel's drawn X and Y ranges.
@@ -3229,6 +3232,7 @@ fn draw_plot<DB: DrawingBackend>(
             area.fill(&background).map_err(draw_error)?;
         }
         let mut notes_drawn = vec![NoteDrawn::default(); plot_notes.notes.len()];
+        let mut note_panels = Vec::new();
         // The top and bottom of the plotting boxes, which the colour bar spans.
         let mut plotted_rows = (i32::MAX, i32::MIN);
         let mut plotted_columns = (i32::MAX, i32::MIN);
@@ -3895,7 +3899,9 @@ fn draw_plot<DB: DrawingBackend>(
                 background,
                 pixel_scale,
             };
-            for (note, drawn) in plot_notes.notes.iter().zip(&mut notes_drawn) {
+            let mut placed_notes = Vec::new();
+            for (index, (note, drawn)) in plot_notes.notes.iter().zip(&mut notes_drawn).enumerate()
+            {
                 let here = |(field, value): (&String, &serde_json::Value)| {
                     panel.place.get(field) == Some(value)
                 };
@@ -3903,17 +3909,27 @@ fn draw_plot<DB: DrawingBackend>(
                     continue;
                 }
                 drawn.panels += 1;
-                match note_panel.draw(note)? {
-                    Some(problem) => drawn.problem = Some(problem),
-                    None => drawn.shown += 1,
+                match note_panel.draw(index, note)? {
+                    Err(problem) => drawn.problem = Some(problem),
+                    Ok(placed) => {
+                        drawn.shown += 1;
+                        placed_notes.push(placed);
+                    }
                 }
+            }
+            if panel_layout.notes.is_some() {
+                note_panels.push(note_panel.shown(placed_notes));
             }
         }
         if let Some(report) = panel_layout.notes {
             for note in notes_drawn.iter_mut().filter(|note| note.panels == 0) {
                 note.problem = Some("its panel is not shown".into());
             }
-            report.replace(notes_drawn);
+            report.replace(NotesShown {
+                notes: notes_drawn,
+                size: area.dim_in_pixel(),
+                panels: note_panels,
+            });
         }
         // The axis titles of panels in rows and columns, once each, centred on
         // them all.

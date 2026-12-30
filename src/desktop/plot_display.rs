@@ -1,22 +1,26 @@
 use super::{
     background::{Kept, Part, Prepared},
     exports::{saved_message, RecordJob, Recorded},
+    note_mouse::{NoteMouse, Outcome, Picture},
+    plot_controls::{Controls, Section},
     plot_render::{
         combined::prepare_view_plot, export, render_bitmap, series_colors, DrawnTicks,
-        ExportFormat, Figure, LayoutSpace, MapWindow, NoteDrawn, PanelKeys, PanelLayout,
-        PreparedPlot, SeriesColors,
+        ExportFormat, Figure, LayoutSpace, MapWindow, NoteDrawn, NotesShown, PanelKeys,
+        PanelLayout, PreparedPlot, SeriesColors,
     },
     shared_plots::PlotData,
+    table_controls::Action,
     Desktop,
 };
 use crate::{
     export_record::Shown,
     line_plot::validate_plot,
     plot_view::{
-        PlotAxes, PlotCanvas, PlotComponents, PlotLegend, PlotNotes, PlotReferences, PlotSettings,
-        PlotVisual,
+        PlotAxes, PlotCanvas, PlotComponents, PlotEdit, PlotLegend, PlotNotes, PlotReferences,
+        PlotSettings, PlotVisual,
     },
     records::ReadCancellation,
+    table_view::TableEdit,
 };
 use anyhow::Result;
 use eframe::egui;
@@ -45,7 +49,7 @@ struct PlotFrame {
     /// The area a map shows.
     map_window: Option<MapWindow>,
     /// What became of each note.
-    notes: Vec<NoteDrawn>,
+    notes: NotesShown,
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -72,7 +76,7 @@ impl Appearance {
         space: Option<&'a std::cell::Cell<Option<LayoutSpace>>>,
         ticks: Option<&'a std::cell::RefCell<DrawnTicks>>,
         map_window: Option<&'a std::cell::Cell<Option<MapWindow>>>,
-        notes: Option<&'a std::cell::RefCell<Vec<NoteDrawn>>>,
+        notes: Option<&'a std::cell::RefCell<NotesShown>>,
     ) -> Figure<'a> {
         Figure {
             plot,
@@ -110,7 +114,7 @@ impl Appearance {
         let space = std::cell::Cell::new(None);
         let ticks = std::cell::RefCell::new(DrawnTicks::default());
         let map_window = std::cell::Cell::new(None);
-        let notes = std::cell::RefCell::new(Vec::new());
+        let notes = std::cell::RefCell::new(NotesShown::default());
         let image = render_bitmap(
             &self.figure(
                 &data,
@@ -200,6 +204,7 @@ pub(super) struct PlotDisplay {
     chart: Option<egui::TextureHandle>,
     /// The resolution `chart` was drawn at.
     chart_dpi: f64,
+    pub(super) note_mouse: NoteMouse,
     message: String,
     export: Option<Export>,
     pub(super) export_message: String,
@@ -216,7 +221,7 @@ pub(super) struct PlotDisplay {
     /// The area the shown map shows, for fetching a background for it.
     map_window: Option<MapWindow>,
     /// What became of each note.
-    notes: Vec<NoteDrawn>,
+    notes: NotesShown,
 }
 
 /// A plot kept for a view in the background, with its drawn preview.
@@ -229,7 +234,7 @@ pub(super) struct KeptPlot {
     ticks: DrawnTicks,
     map_window: Option<MapWindow>,
     /// What became of each note.
-    notes: Vec<NoteDrawn>,
+    notes: NotesShown,
 }
 
 impl PlotDisplay {
@@ -311,7 +316,7 @@ impl PlotDisplay {
         self.panel_space = None;
         self.ticks = DrawnTicks::default();
         self.map_window = None;
-        self.notes.clear();
+        self.notes = NotesShown::default();
         self.message.clear();
     }
 
@@ -396,11 +401,18 @@ impl PlotDisplay {
         }
     }
 
+    /// Whether `view`'s plot is shown for the mouse to place notes on.
+    pub(super) fn takes_notes(&self, view: u64) -> bool {
+        self.chart.is_some()
+            && !self.notes.panels.is_empty()
+            && self.key.is_some_and(|key| key.view == view)
+    }
+
     /// What became of each note in `view`'s shown plot; empty while it is not
     /// shown.
     pub(super) fn notes(&self, view: u64) -> &[NoteDrawn] {
         if self.chart.is_some() && self.key.is_some_and(|key| key.view == view) {
-            &self.notes
+            &self.notes.notes
         } else {
             &[]
         }
@@ -696,18 +708,37 @@ impl Desktop {
         }
         self.open.plot_display.poll(ui.ctx(), view);
         self.keep_series_colors(view);
+        // Notes follow the mouse while their section is open.
+        let idle = self.job.is_none();
+        let notes_open = self.open.plot_section == Some(Section::Notes) && idle;
+        let controls = self.open.plot_controls.get(&view);
+        let notes = controls.filter(|_| notes_open).map(Controls::notes);
+        let mut outcome = None;
         let plot = &mut self.open.plot_display;
+        if notes.is_none() {
+            plot.note_mouse = NoteMouse::default();
+        }
         plot.poll_export();
         let dpi = plot.preview_dpi(available, pixels_per_point);
         plot.redraw_appearance(ui.ctx(), dpi);
         if let Some(chart) = &plot.chart {
             // One bitmap pixel per screen pixel once the redraw at this
             // resolution arrives; until then the previous bitmap is scaled.
+            let (shown, mouse) = (&plot.notes, &mut plot.note_mouse);
+            let drawn = plot.pending.is_none();
             let size = chart.size_vec2() * (dpi / plot.chart_dpi) as f32 / pixels_per_point;
-            let paint = |ui: &mut egui::Ui| {
+            let mut paint = |ui: &mut egui::Ui| {
                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                 let min = egui::emath::GuiRounding::round_to_pixels(rect.min, pixels_per_point);
                 egui::Image::new(chart).paint_at(ui, egui::Rect::from_min_size(min, size));
+                // Only on a plot drawn with the notes as they are.
+                if let Some((draft, applied)) = notes.filter(|_| drawn) {
+                    let picture = Picture {
+                        min,
+                        scale: size.x / shown.size.0.max(1) as f32,
+                    };
+                    outcome = mouse.follow(ui, view, &picture, shown, (draft, applied));
+                }
             };
             if plot.fixed_preview {
                 egui::ScrollArea::both()
@@ -724,6 +755,21 @@ impl Desktop {
             });
         } else {
             ui.weak(&plot.message);
+        }
+        match outcome {
+            Some(Outcome::Put(index, note)) => {
+                if let Some(controls) = self.open.plot_controls.get_mut(&view) {
+                    controls.put_note(index, note);
+                }
+            }
+            Some(Outcome::Moved(settings)) => {
+                let edit = PlotEdit::Notes { settings };
+                let action = Action::Edit(TableEdit::Plot { edit });
+                if let Err(error) = self.apply_table_action(view, action) {
+                    self.show_error(error);
+                }
+            }
+            None => {}
         }
     }
 

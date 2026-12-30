@@ -140,11 +140,20 @@ impl Study {
         &self,
         settings: &PlotSettings,
     ) -> Result<(Bitmap, String, Vec<DrawnRange>, Vec<NoteDrawn>)> {
+        let (image, svg, ranges, shown) = self.draw_shown(settings)?;
+        Ok((image, svg, ranges, shown.notes))
+    }
+
+    /// The same, with its panels as the mouse finds them.
+    pub fn draw_shown(
+        &self,
+        settings: &PlotSettings,
+    ) -> Result<(Bitmap, String, Vec<DrawnRange>, NotesShown)> {
         let plot = self.plot(settings)?;
         let panel: Vec<String> = settings.panel_variables().cloned().collect();
         let colors = series_colors(&plot, &panel, &mut SeriesColors::default())?;
         let ranges = std::cell::RefCell::new(Vec::new());
-        let notes = std::cell::RefCell::new(Vec::new());
+        let notes = std::cell::RefCell::new(NotesShown::default());
         let figure = |drawn| Figure {
             plot: &plot,
             legend: &settings.legend,

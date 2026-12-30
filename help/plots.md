@@ -41,6 +41,11 @@ The view's steps, table and plot alike, are in **History** in the left sidebar.
 - **At a data position**: type **X** and **Y** as the axes write them, such as `2026-03-01 19:00` and `150`, or a category's name such as `Kitchen`. Choose which side the text goes, and tick **Arrow** to point at the position. The note keeps to its place in the data when the axis range or the figure's size changes.
 - **Anywhere on the plot**: a corner, or how far across and down in percent. The note stays there whatever the data are, as for `n = 24 households`.
 
+Notes also follow the mouse while the **Notes** section is open and the plot is shown:
+
+- **Place on the plot**, then a click on the plot, fills in the position of a note you are writing. **Apply notes** then draws it. Esc cancels.
+- Drag a note to move it. The text and the tip of an arrow move apart: drag the tip to point elsewhere, and the text to put it anywhere around it. Each drag is one step, which **Undo** takes back. Apply or discard changes in the form first.
+
 With panels, choose which of them have the note, by the values of the panel columns: one panel, a row of them, or all. **Text look** sets the font, size and colour; the arrow takes the text's colour.
 
 A note whose position is outside the axis range is left out, and the section says so. Notes are typed text: they do not change when the data do.

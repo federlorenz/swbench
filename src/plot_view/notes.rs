@@ -67,6 +67,11 @@ pub struct PlotNote {
     /// a gap that suits an arrow or its absence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub distance: Option<u32>,
+    /// How far the text's middle lies from the data position, in pixels to
+    /// the right and down, as set by dragging it: in place of `side` and
+    /// `distance`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<(i32, i32)>,
     /// Draw an arrow from the text to its data position.
     pub arrow: bool,
     /// A light background behind the text, so the data do not run through it.
@@ -93,6 +98,7 @@ impl Default for PlotNote {
             y: String::new(),
             side: NoteSide::default(),
             distance: None,
+            offset: None,
             arrow: false,
             backing: true,
             look: TextLook::default(),
@@ -149,6 +155,10 @@ impl PlotNote {
     /// The widest gap between a data position and its text, in pixels.
     pub const MAX_DISTANCE: u32 = 500;
 
+    /// The furthest text can be dragged from its data position, in pixels
+    /// each way.
+    pub const MAX_OFFSET: i32 = 10_000;
+
     /// The gap between the data position and the text, in pixels.
     pub fn gap(&self) -> u32 {
         self.distance.unwrap_or(if self.arrow { 32 } else { 6 })
@@ -157,7 +167,8 @@ impl PlotNote {
     /// Whether an arrow is drawn: only to a position in the data, from text
     /// that is not on it.
     pub fn points(&self) -> bool {
-        self.arrow && self.place == NotePlace::Data && self.side != NoteSide::Over
+        let beside = self.offset.is_some() || self.side != NoteSide::Over;
+        self.arrow && self.place == NotePlace::Data && beside
     }
 
     /// How far across from the left and down from the top a note anywhere on
@@ -196,6 +207,12 @@ impl PlotNote {
             "Enter a distance up to {} pixels",
             Self::MAX_DISTANCE
         );
+        let furthest = -Self::MAX_OFFSET..=Self::MAX_OFFSET;
+        anyhow::ensure!(
+            self.offset
+                .is_none_or(|(x, y)| furthest.contains(&x) && furthest.contains(&y)),
+            "The text is too far from its position"
+        );
         anyhow::ensure!(
             self.look
                 .size
@@ -216,6 +233,21 @@ pub struct PlotNotes {
 }
 
 impl PlotNotes {
+    /// Whether these are `other` with some of them elsewhere, as after a
+    /// drag.
+    pub fn only_moves(&self, other: &Self) -> bool {
+        self.notes.len() == other.notes.len()
+            && self.notes.iter().zip(&other.notes).all(|(note, other)| {
+                let there = PlotNote {
+                    x: other.x.clone(),
+                    y: other.y.clone(),
+                    offset: other.offset,
+                    ..note.clone()
+                };
+                there == *other
+            })
+    }
+
     pub fn validate(&self) -> anyhow::Result<()> {
         for (index, note) in self.notes.iter().enumerate() {
             note.validate()
@@ -297,6 +329,34 @@ mod tests {
         assert_eq!(corner.shares()?, (1.0, 0.025));
         assert_eq!(problem(corner), None);
         Ok(())
+    }
+
+    #[test]
+    fn a_drag_only_moves_notes() {
+        let peak = PlotNote {
+            text: "Stove lit".into(),
+            x: "1".into(),
+            y: "2".into(),
+            arrow: true,
+            ..PlotNote::default()
+        };
+        let of = |note: PlotNote| PlotNotes { notes: vec![note] };
+        let before = of(peak.clone());
+        let mut moved = peak.clone();
+        (moved.x, moved.offset) = ("3".into(), Some((40, -20)));
+        assert!(moved.points() && of(moved.clone()).only_moves(&before));
+        assert!(before.only_moves(&of(moved.clone())));
+        moved.text = "Stove out".into();
+        assert!(!of(moved).only_moves(&before));
+        assert!(!PlotNotes::default().only_moves(&before));
+        // As saved before notes could be dragged, nothing is written of it.
+        let saved = serde_json::to_string(&peak).unwrap();
+        assert!(!saved.contains("offset"), "{saved}");
+        let far = PlotNote {
+            offset: Some((0, 20_000)),
+            ..peak
+        };
+        assert!(of(far).validate().is_err());
     }
 
     #[test]
