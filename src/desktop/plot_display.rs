@@ -409,6 +409,15 @@ impl PlotDisplay {
         }
     }
 
+    /// What `view`'s shown timeline tells beside its picture; `None` while
+    /// it is not shown, or for other plots.
+    pub(super) fn told(&self, view: u64) -> Option<crate::line_plot::Told> {
+        match (&self.key, &self.data) {
+            (Some(key), Some(data)) if key.view == view => data.told(),
+            _ => None,
+        }
+    }
+
     /// What `view`'s shown plot leaves out in counting rows, and why its
     /// bars do not stack as set; `None` while it is not shown or counts none.
     pub(super) fn counted(

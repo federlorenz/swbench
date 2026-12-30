@@ -325,6 +325,43 @@ fn a_plot_says_what_it_leaves_out() {
         &["Shown as density: how many points fall in each of 50 × 50 cells over their range"],
     );
     assert!(!dense.contains("Coloured by"), "{dense}");
+    // A timeline says how long a state lasts.
+    for edit in [
+        plot(PlotEdit::General {
+            settings: PlotGeneral {
+                plot_type: PlotType::Timeline,
+                x: vec!["timestamp".into()],
+                y: vec!["m_pm".into()],
+                rows: vec!["site".into()],
+                state: vec!["site".into()],
+                gap_minutes: Some(90),
+                ..PlotGeneral::default()
+            },
+        }),
+        plot(PlotEdit::Components {
+            settings: Box::new(PlotComponents {
+                day_rows: true,
+                ..PlotComponents::default()
+            }),
+        }),
+    ] {
+        history.push(edit).unwrap();
+    }
+    let timeline = of(&history);
+    has(
+        &timeline,
+        &[
+            "Type: Timeline",
+            "Time: Datetime",
+            "State: site",
+            "Rows: site",
+            "Each reading's state lasts until its source's next one, unless that comes after \
+             more than 90 minutes: then it lasts the source's usual time between readings, and \
+             what follows is blank",
+            "One row for each day, over its hours",
+        ],
+    );
+    assert!(!timeline.contains("m_pm\n"), "{timeline}");
     // Estimates go on it as the table has them.
     for edit in [
         plot(PlotEdit::General {

@@ -315,7 +315,12 @@ pub fn figure_colors(parts: &[&PreparedPart], overlay: bool) -> Vec<Vec<RGBColor
                 .series
                 .iter()
                 .map(|line| {
-                    let identity = line.identity.without(&panel_variables);
+                    if line.identity.is_several_states() {
+                        return super::SEVERAL_COLOR;
+                    }
+                    let identity = line
+                        .identity
+                        .entry(part.settings.general.plot_type, &panel_variables);
                     let groups = identity.groups().to_vec();
                     color(if groups.is_empty() || overlay {
                         Key::Own(index, line.label.clone())

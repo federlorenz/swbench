@@ -8,7 +8,7 @@ use super::{
     band_polygons, draw_error_bar, draw_label, draw_line_chunk, draw_styled_segment, envelope,
     share_above, share_at_or_below, stacked_opacity,
     styled::{self, draw_marker, draw_point, faded, opaque, rgba, Stroke, TextStyles},
-    thin_to_columns, Bar, CellGrid, ColoredMark, Geometry, Marks, PreparedSeries, Scatter,
+    thin_to_columns, Bar, Block, CellGrid, ColoredMark, Geometry, Marks, PreparedSeries, Scatter,
     SeriesMark, Window, XAxis,
 };
 use crate::render::{plot_legend, plot_marks::BoxStats, plot_text};
@@ -187,6 +187,8 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
             Marks::Cells(cells) => self.cells(cells),
             Marks::Boxes(boxes) => self.boxes(mark, boxes, self.geometry.slots[index]),
             Marks::Map(map) => self.map(map, mark),
+            // Drawn for the whole panel by `blocks`.
+            Marks::Blocks(_) => Ok(()),
         }
     }
 
@@ -370,6 +372,54 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
                 records::check_cancelled()?;
             }
             self.colored_marker(at, point.value, &marks[point.series])?;
+        }
+        Ok(())
+    }
+
+    /// A timeline panel's blocks, in their states' colours. Each is at least
+    /// a pixel wide, and shorter ones lie on top, so that a short spell shows
+    /// in weeks of another state.
+    pub fn blocks(&self, panel_series: &[usize], marks: &[SeriesMark]) -> Result<()> {
+        let mut shown: Vec<(&Block, usize)> = panel_series
+            .iter()
+            .filter_map(|&index| match &self.geometry.marks[index] {
+                Marks::Blocks(blocks) => Some(blocks.iter().map(move |block| (block, index))),
+                _ => None,
+            })
+            .flatten()
+            .filter(|(block, _)| block.to > self.window.x.0 && block.from < self.window.x.1)
+            .collect();
+        let length = |block: &Block| block.to - block.from;
+        shown.sort_by(|(a, _), (b, _)| {
+            length(b)
+                .total_cmp(&length(a))
+                .then(a.from.total_cmp(&b.from))
+        });
+        // Of those a pixel wide, only the last at each place is seen.
+        let mut slivers = std::collections::HashSet::new();
+        let mut drawn = Vec::with_capacity(shown.len());
+        for (count, &(block, index)) in shown.iter().enumerate().rev() {
+            if count % 8192 == 0 {
+                records::check_cancelled()?;
+            }
+            let half = if block.whole { 0.4 } else { 0.2 };
+            let middle = block.row as f64;
+            let from = block.from.max(self.window.x.0);
+            let to = block.to.min(self.window.x.1);
+            let (left, top) = (self.to_pixel)(from, middle + half);
+            let (right, bottom) = (self.to_pixel)(to, middle - half);
+            let right = right.max(left + 1);
+            if right > left + 1 || slivers.insert((left, top)) {
+                drawn.push(([(left, top), (right, bottom)], index));
+            }
+        }
+        for (count, (corners, index)) in drawn.into_iter().rev().enumerate() {
+            if count % 8192 == 0 {
+                records::check_cancelled()?;
+            }
+            self.area
+                .draw(&Rectangle::new(corners, marks[index].faded(1.0).filled()))
+                .map_err(draw_error)?;
         }
         Ok(())
     }

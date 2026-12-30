@@ -412,6 +412,33 @@ demo's views or how plots are drawn, draw them again with
        group's, such as `n = 12/22, 13/28` in the legend's order.
      - Hiding a category changes no share: it still counts in the totals. To
        leave rows out of the totals, use **Filters**.
+   - **Timeline** draws the states of a column over time as blocks, in a row
+     for each value, or combination of values, of the **Rows** columns, which
+     can be any. Grouping columns that make no panels name rows too, before
+     them; each panel shows the rows of its own readings. **State** takes a
+     text, yes or no, or numeric column of at most 30 different values.
+     - Readings are put in time order for each monitor (the **Monitor**
+       column, or else the identifier, or the file) within each row. A
+       reading's state lasts until the monitor's next reading; before a gap,
+       and after the last reading, it lasts the monitor's usual (median)
+       interval, or the gap if that is shorter. A gap is a silence longer
+       than twice the usual interval, as for time-weighted means, or longer
+       than the minutes typed. Over **Window start** the usual interval is
+       the window's width. A monitor with one reading takes the median of
+       the others' usual intervals. Gaps are found in real time, also over
+       source-local time.
+     - Where the monitors of a row have different states at once, or one has
+       two states at one time, the row shows **More than one state**. Where
+       some of those recording, between their first and last readings, have
+       no state, the block is drawn at half its height. A blank state counts
+       as none. **General** says how long either lasted over all rows.
+     - **One row for each day** splits spells at midnight on the clock shown,
+       with X in hours: limits and reference lines take numbers from 0 to 24.
+     - Blocks are at least a pixel wide, with shorter ones on top. Over
+       source-local time, the hour that is skipped when clocks go forward is
+       blank, and in the one that is repeated, both passes are drawn on each
+       other: **More than one state** where they differ. **Datetime (UTC)**
+       has neither.
    - **Estimates** draws estimates with their own intervals, one table row
      each: a forest plot. Choose the text, number or datetime columns that
      name the rows, the column of estimates, and the columns of **Interval

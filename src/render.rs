@@ -21,6 +21,8 @@ mod reference_marks;
 pub mod reference_renders;
 #[cfg(test)]
 mod reference_scatter;
+#[cfg(test)]
+mod reference_timeline;
 pub mod saved;
 pub mod styled;
 pub mod time_ticks;
@@ -189,6 +191,7 @@ impl PreparedPlot {
                     .map(|marks| match marks {
                         Marks::Points(scatter) => scatter.moved.as_ref().map_or(0, Vec::len) * 16,
                         Marks::Cells(cells) => cells.len() * 24,
+                        Marks::Blocks(blocks) => blocks.len() * size_of::<Block>(),
                         Marks::Map(map) => {
                             map.points.len() * 24 + map.segments.len() * 40 + map.cells.len() * 40
                         }
@@ -305,6 +308,7 @@ impl PreparedPlot {
                         time: colored.time,
                     })
                 }
+                SeriesData::Timeline(timeline) => SeriesData::Timeline(timeline.clone()),
                 // Maps keep degrees on both axes.
                 SeriesData::Map(points) => SeriesData::Map(points.clone()),
                 SeriesData::Values(categories) if plot_type == PlotType::Histogram => {
@@ -396,6 +400,9 @@ impl PreparedPlot {
     }
 }
 
+/// What a timeline shows where a row's sources disagree: no state's colour.
+const SEVERAL_COLOR: RGBColor = RGBColor(90, 90, 90);
+
 /// A colour for each series. Grouping columns that split the plot into panels
 /// are left out, so a group keeps one colour and one legend entry across
 /// panels.
@@ -407,9 +414,12 @@ pub fn series_colors(
     plot.series
         .iter()
         .map(|line| {
+            if line.identity.is_several_states() {
+                return Ok(SEVERAL_COLOR);
+            }
             let [r, g, b] = colors.color(
                 plot.general.plot_type,
-                line.identity.without(panel_variables),
+                line.identity.entry(plot.general.plot_type, panel_variables),
             )?;
             Ok(RGBColor(r, g, b))
         })
@@ -484,7 +494,11 @@ pub fn series_marks(
     let keys: Vec<String> = plot
         .series
         .iter()
-        .map(|line| line.identity.without(panel_variables).label(&plot.general))
+        .map(|line| {
+            line.identity
+                .entry(plot.general.plot_type, panel_variables)
+                .label(&plot.general)
+        })
         .collect();
     // A sequential palette spreads its colours over the legend's entries.
     let ranks: BTreeMap<&str, usize> = if style.palette.sequential() {
@@ -550,7 +564,11 @@ fn legend_order(
     let mut entries = BTreeMap::new();
     for index in series {
         entries
-            .entry(plot.series[index].identity.without(panel_variables))
+            .entry(
+                plot.series[index]
+                    .identity
+                    .entry(plot.general.plot_type, panel_variables),
+            )
             .or_insert(index);
     }
     let mut entries: Vec<usize> = entries.into_values().collect();
@@ -1318,6 +1336,8 @@ pub fn y_axis_title(
         PlotType::Scatter if components.scatter_view == ScatterView::Agreement => {
             plot.agreement_labels().1
         }
+        // Its geometry knows the columns that name its rows.
+        PlotType::Timeline => String::new(),
         PlotType::Heatmap => match plot.general.rows.as_slice() {
             [field] => crate::line_plot::calendar_title(field)
                 .map_or_else(|| heading(field).to_owned(), str::to_owned),
@@ -1363,6 +1383,20 @@ enum Marks {
     },
     /// A map's points, track segments or grid cells, in degrees.
     Map(map_marks::MapMarks),
+    /// A state's blocks in a timeline.
+    Blocks(Vec<Block>),
+}
+
+/// A stretch of a timeline's row, along X in its units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Block {
+    /// The row's position, from the bottom.
+    row: usize,
+    from: f64,
+    to: f64,
+    /// Whether all the row's sources that were recording have a state;
+    /// else the block is drawn at half its height.
+    whole: bool,
 }
 
 /// A scatter series' points as drawn, and the lines fitted to them.
@@ -1432,6 +1466,8 @@ enum XAxis {
     Numeric,
     /// Numbers with names, such as weekdays, ticked at named values only.
     Named(Vec<(f64, &'static str)>),
+    /// The hours of a day, 0 to 24, ticked as clock times.
+    Hours,
     /// Categories at 0, 1, 2…, named in order.
     Categories(Vec<String>),
 }
@@ -1453,6 +1489,8 @@ struct Geometry {
     /// A heatmap's row names, or a horizontal bar plot's categories, by
     /// position from the bottom.
     rows: Vec<String>,
+    /// What names a timeline's rows: their columns.
+    row_title: String,
     /// A bar plot on its side: categories up the Y axis, from the first at
     /// the top, and values along X.
     horizontal: bool,
@@ -1837,7 +1875,9 @@ fn panel_ranges(
         .map(|panel| {
             let members = |shared: bool| if shared { &all_series } else { &panel.series };
             let x = extent(members(axes.share_x), |extent| extent.0);
-            let y = extent(members(axes.share_y), |extent| extent.1);
+            // A timeline's panels each have the rows of their own readings.
+            let share_y = axes.share_y && plot_type != PlotType::Timeline;
+            let y = extent(members(share_y), |extent| extent.1);
             anyhow::ensure!(x.0.is_finite() && y.0.is_finite(), "No data to plot");
             // Reference lines and ranges stay in view, as Matplotlib's
             // axhline and axvspan keep them.
@@ -1875,7 +1915,7 @@ fn panel_ranges(
             }
             let x = match plot_type {
                 // Lines span their readings; a single time gets two seconds.
-                PlotType::Line if x.0 == x.1 && time_x => (x.0 - 1000.0, x.1 + 1000.0),
+                PlotType::Line | PlotType::Timeline if x.0 == x.1 && time_x => (x.0 - 1000.0, x.1 + 1000.0),
                 PlotType::Line if x.0 == x.1 => (x.0 - 0.5, x.1 + 0.5),
                 PlotType::Line
                 | PlotType::Box
@@ -1883,13 +1923,14 @@ fn panel_ranges(
                 | PlotType::Heatmap
                 | PlotType::Paired
                 | PlotType::Estimates
+                | PlotType::Timeline
                 // Events span their window.
                 | PlotType::Events => x,
                 PlotType::Scatter | PlotType::Histogram | PlotType::Map => padded(x),
             };
             let padded_y = padded(y);
-            // Heatmap rows span exactly their cells.
-            let y = if plot_type == PlotType::Heatmap {
+            // Named rows span exactly their cells or blocks.
+            let y = if matches!(plot_type, PlotType::Heatmap | PlotType::Timeline) {
                 y
             } else {
                 (
@@ -1936,6 +1977,14 @@ impl PreparedPlot {
             .map_or_else(Nonpositive::default, |(_, geometry)| geometry.nonpositive)
     }
 
+    /// What a timeline tells beside its picture; None for other plots.
+    pub fn told(&self) -> Option<crate::line_plot::Told> {
+        self.series.iter().find_map(|line| match &line.data {
+            SeriesData::Timeline(timeline) => Some(timeline.told),
+            _ => None,
+        })
+    }
+
     /// What a plot that counts rows leaves out, and why its bars do not
     /// stack as set, when it was last drawn; None for other plots.
     pub fn counted(&self) -> Option<(crate::line_plot::LeftOut, Option<Beside>)> {
@@ -1971,7 +2020,7 @@ impl PreparedPlot {
                 return Ok(geometry.clone());
             }
         }
-        let mut built = geometry(self, components, panels)?;
+        let mut built = geometry(self, components, panels, panel_variables)?;
         if log_y {
             let bars_rise = self.general.plot_type != PlotType::Estimates;
             log_marks(&mut built.marks, &mut built.extents, bars_rise);
@@ -2652,7 +2701,7 @@ fn draw_plot<DB: DrawingBackend>(
     let y_log_ticks = |low: f64, high: f64| log_ticks(low, high, |ticks| ticks.len() <= 8);
     // The widest Y tick label of any panel sets the label area for all.
     // Heatmap rows, or the categories of bars on their side, name Y ticks.
-    let rows_y = heatmap || horizontal;
+    let rows_y = heatmap || horizontal || plot_type == PlotType::Timeline;
     let y_labels: Vec<String> = if rows_y {
         geometry.rows.clone()
     } else if axes.y_log {
@@ -2987,12 +3036,15 @@ fn draw_plot<DB: DrawingBackend>(
             // Y ticks: Plotters' own for numbers, or each heatmap row whose
             // label has room, every second row's if not, and so on.
             let (y_major, y_minor) = if rows_y {
-                let rows = geometry.rows.len().max(1);
-                let per_row = f64::from(measured_y.end - measured_y.start) / rows as f64;
+                // Those in view: a timeline's panel shows its own only.
+                let first = y_low.ceil().max(0.0) as usize;
+                let last = (y_high.floor().max(0.0) as usize + 1).min(geometry.rows.len());
+                let per_row =
+                    f64::from(measured_y.end - measured_y.start) / (y_high - y_low).max(1.0);
                 let needed = f64::from(tick_height + px(2));
                 let step = ((needed / per_row.max(f64::MIN_POSITIVE)).ceil() as usize).max(1);
                 // Count from the top row, so it is always labelled.
-                let major = (0..rows)
+                let major = (first..last)
                     .rev()
                     .step_by(step)
                     .map(|row| row as f64)
@@ -3298,6 +3350,9 @@ fn draw_plot<DB: DrawingBackend>(
             }
             for &index in &panel.series {
                 painter.series(index, &series[index], &marks[index])?;
+            }
+            if plot_type == PlotType::Timeline {
+                painter.blocks(&panel.series, &marks)?;
             }
             for &index in &panel.series {
                 if let Marks::Points(Scatter {
@@ -4221,6 +4276,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -4436,6 +4494,9 @@ mod tests {
             no_answer: false,
             color: Vec::new(),
             point_color: Vec::new(),
+            state: Vec::new(),
+            monitor: Vec::new(),
+            gap_minutes: None,
         };
         let draw = |settings: &PlotSettings, style: &PlotStyle| -> Result<Bitmap> {
             let series = prepare_plot(&workspace, &revision, &table, settings)?;
@@ -4678,6 +4739,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
             ..PlotSettings::default()
@@ -4839,6 +4903,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -4962,6 +5029,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             ..PlotSettings::default()
         };
@@ -5129,6 +5199,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: ["site".to_owned()].into(),
             ..PlotSettings::default()
@@ -6006,6 +6079,9 @@ mod tests {
                 high: Vec::new(),
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
                 ..PlotGeneral::default()
             },
             groups: ["room".to_owned()].into(),
@@ -6172,6 +6248,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: ["arm".to_owned()].into(),
             ..PlotSettings::default()
@@ -6316,6 +6395,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
             ..PlotSettings::default()
@@ -6404,7 +6486,7 @@ mod tests {
             vec![None],
         );
         let panels = panels(&plot.series, &[]);
-        let shape = geometry(&plot, &PlotComponents::default(), &panels)?;
+        let shape = geometry(&plot, &PlotComponents::default(), &panels, &[])?;
         let Marks::Bars(bars) = &shape.marks[0] else {
             panic!("bars")
         };
@@ -6500,6 +6582,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -6859,6 +6944,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -6987,6 +7075,9 @@ mod tests {
                     no_answer: false,
                     color: Vec::new(),
                     point_color: Vec::new(),
+                    state: Vec::new(),
+                    monitor: Vec::new(),
+                    gap_minutes: None,
                 },
                 groups: [group.to_owned()].into(),
                 ..PlotSettings::default()
@@ -7077,6 +7168,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -7093,7 +7187,7 @@ mod tests {
             identity_line: true,
             ..PlotComponents::default()
         };
-        let shape = geometry(&plot, &fitted, &rooms)?;
+        let shape = geometry(&plot, &fitted, &rooms, &[])?;
         let mut fits: Vec<_> = shape
             .marks
             .iter()
@@ -7117,7 +7211,7 @@ mod tests {
             scatter_view: ScatterView::Agreement,
             ..fitted.clone()
         };
-        let shape = geometry(&plot, &agreement, &rooms)?;
+        let shape = geometry(&plot, &agreement, &rooms, &[])?;
         for (line, marks) in plot.series.iter().zip(&shape.marks) {
             let (Marks::Points(scatter), SeriesData::Points(raw)) = (marks, &line.data) else {
                 panic!("scatter marks");
@@ -7155,7 +7249,7 @@ mod tests {
             ],
         };
         let resolved = references.resolve(PlotType::Scatter, false)?;
-        let shape = geometry(&plot, &fitted, &rooms)?;
+        let shape = geometry(&plot, &fitted, &rooms, &[])?;
         let ranges = panel_ranges(
             PlotType::Scatter,
             &shape,
@@ -7280,6 +7374,9 @@ mod tests {
             no_answer: false,
             color: Vec::new(),
             point_color: Vec::new(),
+            state: Vec::new(),
+            monitor: Vec::new(),
+            gap_minutes: None,
         };
         let axes = |x: (&str, &str), y: (&str, &str)| PlotAxes {
             x_min: x.0.into(),
@@ -7549,6 +7646,9 @@ optional = true
                 no_answer: false,
                 color: vec!["gps_PM2.5".into()],
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             ..PlotSettings::default()
         };
@@ -7557,7 +7657,7 @@ optional = true
             settings.general.clone(),
             vec![None],
         );
-        let shape = geometry(&plot, &PlotComponents::default(), &[])?;
+        let shape = geometry(&plot, &PlotComponents::default(), &[], &[])?;
         let Marks::Map(points) = &shape.marks[0] else {
             panic!("map marks")
         };
@@ -7570,7 +7670,7 @@ optional = true
             map_marks: MapMarks::Tracks,
             ..PlotComponents::default()
         };
-        let shape = geometry(&plot, &tracks, &[])?;
+        let shape = geometry(&plot, &tracks, &[], &[])?;
         let Marks::Map(lines) = &shape.marks[0] else {
             panic!("map marks")
         };
@@ -7585,7 +7685,7 @@ optional = true
             map_cell: "100".into(),
             ..PlotComponents::default()
         };
-        let shape = geometry(&plot, &grid, &[])?;
+        let shape = geometry(&plot, &grid, &[], &[])?;
         let Marks::Map(cells) = &shape.marks[0] else {
             panic!("map marks")
         };
@@ -7645,6 +7745,9 @@ optional = true
                     general: PlotGeneral {
                         color: Vec::new(),
                         point_color: Vec::new(),
+                        state: Vec::new(),
+                        monitor: Vec::new(),
+                        gap_minutes: None,
                         ..settings.general.clone()
                     },
                     ..settings.clone()
@@ -7653,11 +7756,14 @@ optional = true
             PlotGeneral {
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
                 ..settings.general.clone()
             },
             vec![None],
         );
-        let shape = geometry(&plain, &PlotComponents::default(), &[])?;
+        let shape = geometry(&plain, &PlotComponents::default(), &[], &[])?;
         assert_eq!(shape.cell_range, None);
         // Style's marker size enlarges the points, as on a scatter plot.
         let plain_colors = series_colors(&plain, &[], &mut SeriesColors::default())?;
@@ -7929,6 +8035,9 @@ optional = true
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             ..PlotSettings::default()
         };
@@ -7941,6 +8050,7 @@ optional = true
             &plot,
             &PlotComponents::default(),
             &heatmap_panels(&plot.series),
+            &[],
         )?;
         // Rows run down from the first; columns are the 12 temperatures.
         assert_eq!(shape.rows, ["Kitchen", "Bedroom"]);
@@ -7969,7 +8079,7 @@ optional = true
             cell_statistic: BarStatistic::Count,
             ..PlotComponents::default()
         };
-        let counted = geometry(&plot, &counts, &heatmap_panels(&plot.series))?;
+        let counted = geometry(&plot, &counts, &heatmap_panels(&plot.series), &[])?;
         assert_eq!(counted.cell_range, Some((20.0, 20.0)));
 
         let colors = series_colors(&plot, &[], &mut SeriesColors::default())?;
@@ -8111,6 +8221,9 @@ optional = true
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             ..PlotSettings::default()
         };

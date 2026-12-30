@@ -12,6 +12,7 @@ Choose the type under **General**. Each type asks for its own columns there, and
 - **Events**: readings around each event, such as each time cooking starts.
 - **Map**: readings where they were taken. See **Maps**.
 - **Estimates**: estimates with their own intervals, such as a model's results, as a forest plot.
+- **Timeline**: states over time, such as cooking or idle, with a row for each household, monitor or anything else.
 
 ## Line
 
@@ -204,3 +205,31 @@ Estimates with their own intervals, one table row each, as a forest plot. The ap
 - **Write numbers** writes each estimate beside its row, such as `1.23 (0.98, 1.54)`.
 - Rows stand in the table's order, or sorted by value under **Order**. Groups, such as crude and adjusted models, stand side by side on a row.
 - Two rows with the same name in the same group stop the plot: group or name the rows by the column that tells them apart.
+
+## Timeline
+
+Coloured blocks along time show how long each row stayed in each state, such as cooking or idle, or which stove was in use. Times without readings are left blank.
+
+Under **General**:
+
+- **Time (X axis)**: a datetime column.
+- **Rows**: any columns. One row for each of their values, or combinations of values: household, monitor, village, or household and stove together. Columns under **Grouping** that make no panels name rows too.
+- **State (colour)**: a column of text, yes or no, or a few codes. Make a number into states first with **Calculate column values**, such as `if(pm25 > 35, "high", "low")`.
+- **Monitor**: what each reading is from. Leave it if every file is one monitor's; choose the column if one file holds several, or their states would run into each other.
+
+With **Panel mode**, each panel shows only the rows it has, such as the households of one study arm.
+
+**Gaps.** A state lasts until its monitor's next reading. If that comes after more than twice the monitor's usual time between readings, it is a gap: the state lasts only the usual time, and what follows is blank. If a logger writes only when something changes, silences are normal: tick **Set how long a silence is a gap** and type a longer time. The lengths used are written under **General** once the plot is drawn.
+
+**Several monitors in one row**, such as two stoves in one household:
+
+- Where they agree, the row shows their state.
+- Where they do not, it shows **More than one state** in dark grey, and **General** says for how long. Add a column to **Rows**, such as the stove, to tell them apart.
+- Where some were silent, the block is thin.
+
+Under **Components**:
+
+- **One row for each day** draws each day over the hours from 0 to 24, to show whether something happens at the same time every day. It is best for one household at a time.
+- **Order of rows** sorts them by name or by first reading.
+
+A spell too short to see is drawn one pixel wide, on top of longer ones, so a brief cooking event shows in a plot of weeks. Do not read its length from such a plot.

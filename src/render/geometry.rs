@@ -2,8 +2,8 @@
 //! extent and the X axis, worked out from the prepared data before any
 //! layout. One function per plot type; `geometry` picks among them.
 use super::{
-    events, exceedance_curve, heatmap_names, union, Bar, ColorScale, ColoredMark, Geometry, Marks,
-    Nonpositive, Panel, PreparedPlot, PreparedSeries, Scatter, XAxis,
+    events, exceedance_curve, heatmap_names, union, Bar, Block, ColorScale, ColoredMark, Geometry,
+    Marks, Nonpositive, Panel, PreparedPlot, PreparedSeries, Scatter, XAxis,
 };
 use crate::render::plot_marks::{
     bin_edges, error_reach, estimate_decimals, histogram, normalise, spread_points,
@@ -14,7 +14,7 @@ use crate::{
     line_plot::{is_no_answer, Estimate, SeriesData, CATEGORY_SEPARATOR},
     plot_view::{
         BarOrder, BarStatistic, BarStyle, EventSource, HistogramLayout, HistogramView,
-        PlotComponents, PlotType, RowShare, ScatterFit, ScatterView,
+        PlotComponents, PlotType, RowOrder, RowShare, ScatterFit, ScatterView,
     },
     query::display_view_cell,
     records,
@@ -27,6 +27,7 @@ pub fn geometry(
     plot: &PreparedPlot,
     components: &PlotComponents,
     panels: &[Panel],
+    panel_variables: &[String],
 ) -> Result<Geometry> {
     match plot.general.plot_type {
         PlotType::Paired => paired(plot, components, panels),
@@ -42,6 +43,7 @@ pub fn geometry(
         PlotType::Bar if plot.general.counts_rows() => counted_rows(plot, components, panels),
         PlotType::Bar => bars(plot, components, panels),
         PlotType::Estimates => estimates(plot, components, panels),
+        PlotType::Timeline => timeline(plot, components, panels, panel_variables),
         PlotType::Map => super::map_marks::geometry(plot, components),
     }
 }
@@ -64,6 +66,7 @@ impl Geometry {
             slots,
             edges: Vec::new(),
             rows: Vec::new(),
+            row_title: String::new(),
             horizontal: false,
             cell_range: None,
             color_scale: ColorScale::default(),
@@ -1066,6 +1069,168 @@ fn estimates(
         ..Geometry::plain(
             XAxis::Categories(names),
             bars.into_iter().map(Marks::Bars).collect(),
+            extents,
+            false,
+        )
+    })
+}
+
+/// The most rows a timeline shows: more would be thinner than a pixel.
+const MAX_TIMELINE_ROWS: usize = 1000;
+
+/// A timeline: blocks along time in named rows, or over the hours of a day in
+/// a row for each day. Panels lie one above the other along Y, each with the
+/// rows of its own readings, the first at the top.
+fn timeline(
+    plot: &PreparedPlot,
+    components: &PlotComponents,
+    panels: &[Panel],
+    panel_variables: &[String],
+) -> Result<Geometry> {
+    const DAY: i64 = 86_400_000;
+    const HOUR: f64 = 3_600_000.0;
+    let series = &plot.series;
+    let days = components.day_rows;
+    // A row is named by its grouping columns that make no panels, its row
+    // columns, and its day.
+    type Row<'a> = (Vec<&'a (String, Value)>, u32, i64);
+    let mut marks: Vec<Vec<Block>> = series.iter().map(|_| Vec::new()).collect();
+    let mut extents = vec![((f64::INFINITY, f64::NEG_INFINITY), (0.0, 0.0)); series.len()];
+    // From the top, until the number of rows is known.
+    let mut names: Vec<String> = Vec::new();
+    for panel in panels {
+        let of_panel = || {
+            panel
+                .series
+                .iter()
+                .filter_map(|&index| match &series[index].data {
+                    SeriesData::Timeline(timeline) => {
+                        let (_, groups) = series[index].identity.groups().split_last()?;
+                        let named: Vec<_> = groups
+                            .iter()
+                            .filter(|(field, _)| {
+                                !panel_variables.contains(field)
+                                    && !plot.general.rows.contains(field)
+                            })
+                            .collect();
+                        Some((index, named, timeline))
+                    }
+                    _ => None,
+                })
+        };
+        // The part of a spell in each row: whole, or in one day.
+        let parts = |from: i64, to: i64| {
+            let first = if days { from.div_euclid(DAY) } else { 0 };
+            let last = if days { (to - 1).div_euclid(DAY) } else { 0 };
+            (first..=last).map(move |day| match days {
+                true => {
+                    let midnight = day * DAY;
+                    let hour = |time: i64| (time - midnight) as f64 / HOUR;
+                    (day, hour(from.max(midnight)), hour(to.min(midnight + DAY)))
+                }
+                false => (0, from as f64, to as f64),
+            })
+        };
+        let mut rows: BTreeMap<Row, i64> = BTreeMap::new();
+        for (_, named, timeline) in of_panel() {
+            records::check_cancelled()?;
+            for spell in &timeline.spells {
+                for (day, ..) in parts(spell.from, spell.to) {
+                    let first = rows
+                        .entry((named.clone(), spell.row, day))
+                        .or_insert(spell.from);
+                    *first = (*first).min(spell.from);
+                }
+            }
+        }
+        let first = names.len();
+        anyhow::ensure!(
+            first + rows.len() <= MAX_TIMELINE_ROWS,
+            "This timeline has more than {MAX_TIMELINE_ROWS} rows, thinner than a pixel. Name \
+             the rows by fewer columns, or filter to some of them."
+        );
+        let mut order: Vec<(&Row, i64)> = rows.iter().map(|(row, first)| (row, *first)).collect();
+        if components.row_order == RowOrder::Start && !days {
+            order.sort_by_key(|(_, first)| *first);
+        }
+        let places: BTreeMap<&Row, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(place, (row, _))| (*row, first + place))
+            .collect();
+        for (index, named, timeline) in of_panel() {
+            records::check_cancelled()?;
+            let range = &mut extents[index].0;
+            for spell in &timeline.spells {
+                for (day, from, to) in parts(spell.from, spell.to) {
+                    *range = (range.0.min(from), range.1.max(to));
+                    marks[index].push(Block {
+                        row: places[&(named.clone(), spell.row, day)],
+                        from,
+                        to,
+                        whole: spell.whole,
+                    });
+                }
+            }
+            extents[index].1 = (first as f64, (first + rows.len()) as f64);
+        }
+        let rows_of = of_panel()
+            .next()
+            .map(|(_, _, timeline)| timeline.rows.clone());
+        for ((named, row, day), _) in order {
+            let values = rows_of
+                .iter()
+                .flat_map(|rows| plot.general.rows.iter().zip(&rows[*row as usize]));
+            let mut parts: Vec<String> = named
+                .iter()
+                .map(|(field, value)| (field, value))
+                .chain(values)
+                .map(|(field, value)| match value {
+                    Value::Missing => "Missing".to_owned(),
+                    value => heatmap_names(Some(field), &[value]).remove(0),
+                })
+                .collect();
+            if days {
+                let date = chrono::DateTime::from_timestamp_millis(day * DAY)
+                    .map_or_else(String::new, |time| time.format("%Y-%m-%d").to_string());
+                parts.push(date);
+            }
+            names.push(parts.join(" · "));
+        }
+    }
+    anyhow::ensure!(!names.is_empty(), "No data to plot");
+    // Rows count from the bottom, their middles at whole numbers.
+    let count = names.len();
+    for block in marks.iter_mut().flatten() {
+        block.row = count - 1 - block.row;
+    }
+    for (x, y) in &mut extents {
+        *y = (count as f64 - y.1 - 0.5, count as f64 - y.0 - 0.5);
+        if days {
+            *x = (0.0, 24.0);
+        }
+    }
+    names.reverse();
+    let heading = crate::table_view::heading;
+    let mut titles: Vec<&str> = series
+        .first()
+        .and_then(|line| line.identity.groups().split_last())
+        .map_or(&[][..], |(_, groups)| groups)
+        .iter()
+        .map(|(field, _)| field)
+        .filter(|field| !panel_variables.contains(field) && !plot.general.rows.contains(field))
+        .chain(&plot.general.rows)
+        .map(|field| heading(field))
+        .collect();
+    if days {
+        titles.push("Day");
+    }
+    Ok(Geometry {
+        rows: names,
+        row_title: titles.join(" · "),
+        ..Geometry::plain(
+            if days { XAxis::Hours } else { XAxis::Time },
+            marks.into_iter().map(Marks::Blocks).collect(),
             extents,
             false,
         )

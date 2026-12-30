@@ -42,7 +42,8 @@ impl LegendKey {
             | PlotType::Bar
             | PlotType::Histogram
             | PlotType::Heatmap
-            | PlotType::Estimates => Self::Patch,
+            | PlotType::Estimates
+            | PlotType::Timeline => Self::Patch,
         }
     }
 }

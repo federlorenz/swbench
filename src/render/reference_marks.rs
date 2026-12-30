@@ -215,7 +215,7 @@ fn plots_draw_what_the_reference_works_out() {
         );
         let view = ViewPlot::prepare(temp.path(), &revision, &applied.history)
             .unwrap_or_else(|error| panic!("{}: {error:#}", plot.name));
-        let shape = geometry(&view.plot, &view.settings.components, &[])
+        let shape = geometry(&view.plot, &view.settings.components, &[], &[])
             .unwrap_or_else(|error| panic!("{}: {error:#}", plot.name));
         assert_eq!(shape.marks.len(), plot.series.len(), "{}", plot.name);
         for (index, (marks, expected)) in shape.marks.iter().zip(&plot.series).enumerate() {
