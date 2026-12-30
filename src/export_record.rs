@@ -10,9 +10,9 @@ use crate::{
     linked::{self, DatasetLink, LinkColumn, LinkCounts, LinkPair, LinkSummary, Several},
     model::{Document, Revision, Source},
     plot_view::{
-        BarStatistic, ErrorBand, EventSource, HistogramScale, MapMarks, NoEffect, PairSummary,
-        PlotAxes, PlotSettings, PlotType, ReferenceAxis, RowShare, ScatterFit, ScatterView,
-        ShownStatistic,
+        BarStatistic, ErrorBand, EventSource, HistogramScale, MapMarks, NoEffect, NotePlace,
+        PairSummary, PlotAxes, PlotSettings, PlotType, ReferenceAxis, RowShare, ScatterFit,
+        ScatterView, ShownStatistic,
     },
     project,
     query::{table_field_kinds, ViewIndex},
@@ -1706,13 +1706,55 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
         }
         lines.push(text);
     }
+    for note in &plot.notes.notes {
+        let written = match note.text.trim() {
+            "" => "an arrow".to_owned(),
+            text => text.replace("\\n", " "),
+        };
+        let mut text = match note.place {
+            NotePlace::Data => {
+                format!("Note at X {}, Y {}", note.x.trim(), note.y.trim())
+            }
+            NotePlace::Plot => "Note".to_owned(),
+        };
+        if !note.panel.is_empty() {
+            let columns: Vec<_> = note.panel.keys().map(|field| heading(field)).collect();
+            text += &format!(", on some panels by {}", columns.join(", "));
+        }
+        lines.push(format!("{text}: {written}"));
+    }
     lines
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plot_view::{PanelGrid, PlotPanel};
+    use crate::plot_view::{PanelGrid, PlotNote, PlotPanel};
+
+    #[test]
+    fn notes_are_listed_with_their_positions() {
+        let mut plot = PlotSettings::default();
+        let peak = PlotNote {
+            text: "Stove\\nlit".into(),
+            x: "2026-03-01 19:00".into(),
+            y: "150".into(),
+            ..PlotNote::default()
+        };
+        let mut corner = PlotNote {
+            text: "n = 24".into(),
+            place: NotePlace::Plot,
+            ..PlotNote::default()
+        };
+        corner.panel.insert("season".into(), "Wet".into());
+        plot.notes.notes = vec![peak, corner];
+        let lines = plot_lines(&plot, [false; 2]);
+        for wanted in [
+            "Note at X 2026-03-01 19:00, Y 150: Stove lit",
+            "Note, on some panels by season: n = 24",
+        ] {
+            assert!(lines.iter().any(|line| line == wanted), "{lines:?}");
+        }
+    }
 
     #[test]
     fn a_grid_of_panels_says_what_runs_each_way() {

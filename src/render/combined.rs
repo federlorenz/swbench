@@ -726,6 +726,7 @@ fn draw_combined<DB: DrawingBackend>(
                 components: &part.settings.components,
                 axes: &part.settings.axes,
                 references: &part.settings.references,
+                notes: &part.settings.notes,
             },
             pixel_scale,
         )
@@ -1137,6 +1138,7 @@ fn draw_overlay<DB: DrawingBackend>(
                 components: &part.settings.components,
                 axes: &axes_for(&part.settings.axes),
                 references: &part.settings.references,
+                notes: &part.settings.notes,
             },
             pixel_scale,
         )?;

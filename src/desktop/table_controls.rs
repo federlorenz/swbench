@@ -2733,6 +2733,7 @@ fn appearance_only(edit: &crate::plot_view::PlotEdit) -> bool {
             | PlotEdit::Components { .. }
             | PlotEdit::Axes { .. }
             | PlotEdit::References { .. }
+            | PlotEdit::Notes { .. }
     )
 }
 

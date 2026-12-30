@@ -24,6 +24,7 @@ Lists of columns, here and in the table's sections, start with a search field: t
 - **Grouping**: colour by one or more columns.
 - **Axes**: axis limits, **Log X** and **Log Y**, and, with panels, **Share X range** and **Share Y range**. See **Axis limits** below.
 - **Reference lines**: lines at fixed values, such as a guideline of 15 µg/m³: horizontal at a Y value, vertical at an X value (a date and time on a time axis), or a shaded range when **To** is filled in. Each has a colour, dash and optional label.
+- **Notes**: text on the plot, with an arrow if you want one. See **Notes** below.
 - **Legend**: its position, inside or outside the plot, and columns.
 - **Visual**: the canvas width and height, the PNG export DPI, and date labelling on time axes.
 - **Canvas**: major and minor gridlines.
@@ -32,6 +33,17 @@ Lists of columns, here and in the table's sections, start with a search field: t
 - **Style**: how every part looks: fonts, sizes and colours of text, axis titles and tick labels, number and date formats, the palette, each series' colour, line, marker and legend name, and the parts of each plot type.
 
 The view's steps, table and plot alike, are in **History** in the left sidebar.
+
+## Notes
+
+**Add note** under **Notes** writes text on the plot. A note goes in one of two kinds of place:
+
+- **At a data position**: type **X** and **Y** as the axes write them, such as `2026-03-01 19:00` and `150`, or a category's name such as `Kitchen`. Choose which side the text goes, and tick **Arrow** to point at the position. The note keeps to its place in the data when the axis range or the figure's size changes.
+- **Anywhere on the plot**: a corner, or how far across and down in percent. The note stays there whatever the data are, as for `n = 24 households`.
+
+With panels, choose which of them have the note, by the values of the panel columns: one panel, a row of them, or all. **Text look** sets the font, size and colour; the arrow takes the text's colour.
+
+A note whose position is outside the axis range is left out, and the section says so. Notes are typed text: they do not change when the data do.
 
 ## Axis limits
 

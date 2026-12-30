@@ -3,8 +3,8 @@ use super::{
     exports::{saved_message, RecordJob, Recorded},
     plot_render::{
         combined::prepare_view_plot, export, render_bitmap, series_colors, DrawnTicks,
-        ExportFormat, Figure, LayoutSpace, MapWindow, PanelKeys, PanelLayout, PreparedPlot,
-        SeriesColors,
+        ExportFormat, Figure, LayoutSpace, MapWindow, NoteDrawn, PanelKeys, PanelLayout,
+        PreparedPlot, SeriesColors,
     },
     shared_plots::PlotData,
     Desktop,
@@ -13,7 +13,8 @@ use crate::{
     export_record::Shown,
     line_plot::validate_plot,
     plot_view::{
-        PlotAxes, PlotCanvas, PlotComponents, PlotLegend, PlotReferences, PlotSettings, PlotVisual,
+        PlotAxes, PlotCanvas, PlotComponents, PlotLegend, PlotNotes, PlotReferences, PlotSettings,
+        PlotVisual,
     },
     records::ReadCancellation,
 };
@@ -43,6 +44,8 @@ struct PlotFrame {
     ticks: DrawnTicks,
     /// The area a map shows.
     map_window: Option<MapWindow>,
+    /// What became of each note.
+    notes: Vec<NoteDrawn>,
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -57,6 +60,7 @@ struct Appearance {
     components: PlotComponents,
     axes: PlotAxes,
     references: PlotReferences,
+    notes: PlotNotes,
     style: crate::plot_style::PlotStyle,
 }
 
@@ -68,6 +72,7 @@ impl Appearance {
         space: Option<&'a std::cell::Cell<Option<LayoutSpace>>>,
         ticks: Option<&'a std::cell::RefCell<DrawnTicks>>,
         map_window: Option<&'a std::cell::Cell<Option<MapWindow>>>,
+        notes: Option<&'a std::cell::RefCell<Vec<NoteDrawn>>>,
     ) -> Figure<'a> {
         Figure {
             plot,
@@ -82,12 +87,14 @@ impl Appearance {
                 space,
                 ticks,
                 map_window,
+                notes,
                 ..PanelLayout::default()
             },
             colors,
             components: &self.components,
             axes: &self.axes,
             references: &self.references,
+            notes: &self.notes,
             style: &self.style,
         }
     }
@@ -103,6 +110,7 @@ impl Appearance {
         let space = std::cell::Cell::new(None);
         let ticks = std::cell::RefCell::new(DrawnTicks::default());
         let map_window = std::cell::Cell::new(None);
+        let notes = std::cell::RefCell::new(Vec::new());
         let image = render_bitmap(
             &self.figure(
                 &data,
@@ -110,6 +118,7 @@ impl Appearance {
                 Some(&space),
                 Some(&ticks),
                 Some(&map_window),
+                Some(&notes),
             ),
             dpi,
         );
@@ -120,6 +129,7 @@ impl Appearance {
             space: space.get(),
             ticks: ticks.into_inner(),
             map_window: map_window.get(),
+            notes: notes.into_inner(),
         }))
     }
 }
@@ -205,6 +215,8 @@ pub(super) struct PlotDisplay {
     ticks: DrawnTicks,
     /// The area the shown map shows, for fetching a background for it.
     map_window: Option<MapWindow>,
+    /// What became of each note.
+    notes: Vec<NoteDrawn>,
 }
 
 /// A plot kept for a view in the background, with its drawn preview.
@@ -216,6 +228,8 @@ pub(super) struct KeptPlot {
     panel_space: Option<LayoutSpace>,
     ticks: DrawnTicks,
     map_window: Option<MapWindow>,
+    /// What became of each note.
+    notes: Vec<NoteDrawn>,
 }
 
 impl PlotDisplay {
@@ -241,6 +255,7 @@ impl PlotDisplay {
                         panel_space: self.panel_space.take(),
                         ticks: std::mem::take(&mut self.ticks),
                         map_window: self.map_window.take(),
+                        notes: std::mem::take(&mut self.notes),
                     },
                     bytes,
                 ))
@@ -261,6 +276,7 @@ impl PlotDisplay {
         self.panel_space = kept.panel_space;
         self.ticks = kept.ticks;
         self.map_window = kept.map_window;
+        self.notes = kept.notes;
         self.message.clear();
         self.prepared = Some(prepared);
     }
@@ -295,6 +311,7 @@ impl PlotDisplay {
         self.panel_space = None;
         self.ticks = DrawnTicks::default();
         self.map_window = None;
+        self.notes.clear();
         self.message.clear();
     }
 
@@ -344,7 +361,7 @@ impl PlotDisplay {
             let written = series_colors(&data, &appearance.panel_variables, &mut colors).and_then(
                 |assigned| {
                     export(
-                        &appearance.figure(&data, &assigned, None, None, None),
+                        &appearance.figure(&data, &assigned, None, None, None, None),
                         format,
                         &target,
                     )
@@ -376,6 +393,26 @@ impl PlotDisplay {
             self.ticks.clone()
         } else {
             DrawnTicks::default()
+        }
+    }
+
+    /// What became of each note in `view`'s shown plot; empty while it is not
+    /// shown.
+    pub(super) fn notes(&self, view: u64) -> &[NoteDrawn] {
+        if self.chart.is_some() && self.key.is_some_and(|key| key.view == view) {
+            &self.notes
+        } else {
+            &[]
+        }
+    }
+
+    /// The columns that make `view`'s shown panels, with their values.
+    pub(super) fn panel_values(&self, view: u64) -> Vec<super::plot_render::PanelValues> {
+        match (&self.key, &self.data) {
+            (Some(key), Some(data)) if key.view == view => {
+                super::plot_render::panel_values(data, &self.appearance.panel_variables)
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -504,6 +541,7 @@ impl PlotDisplay {
             components: settings.components.clone(),
             axes: settings.axes.clone(),
             references: settings.references.clone(),
+            notes: settings.notes.clone(),
             style: settings.style.clone(),
             visual: PlotVisual {
                 resize_preview: true,
@@ -542,6 +580,7 @@ impl PlotDisplay {
                     self.panel_space = frame.space.or(self.panel_space);
                     self.ticks = frame.ticks;
                     self.map_window = frame.map_window;
+                    self.notes = frame.notes;
                 }
                 self.data = Some(frame.data);
                 if current {

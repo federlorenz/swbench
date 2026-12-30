@@ -149,6 +149,9 @@ macro_rules! choice {
     };
 }
 
+mod notes;
+pub use notes::{AxisWords, NotePlace, NoteSide, PlotNote, PlotNotes};
+
 choice! {
     /// What a bar plot of rows shows of them: how many there are, or their
     /// share, in percent, of the rows in the bar's category, in its group or
@@ -1943,6 +1946,7 @@ pub struct PlotSettings {
     pub components: PlotComponents,
     pub axes: PlotAxes,
     pub references: PlotReferences,
+    pub notes: PlotNotes,
     pub style: crate::plot_style::PlotStyle,
 }
 
@@ -2039,6 +2043,9 @@ pub enum PlotEdit {
     Axes { settings: PlotAxes },
     /// Reference lines, such as a guideline level.
     References { settings: PlotReferences },
+    /// Text written on the plot, with arrows to positions in the data.
+    /// `settings` holds every note, those there already included.
+    Notes { settings: PlotNotes },
     /// Fonts, colours and line styles of each part of the plot.
     Style {
         style: Box<crate::plot_style::PlotStyle>,
@@ -2063,6 +2070,7 @@ impl PlotEdit {
             Self::Components { .. } => "Set plot components",
             Self::Axes { .. } => "Set plot axes",
             Self::References { .. } => "Set reference lines",
+            Self::Notes { .. } => "Set notes",
             Self::Style { .. } => "Set plot style",
             Self::Look { .. } => "Apply a style preset",
         }
@@ -2083,6 +2091,9 @@ impl PlotEdit {
             settings.y_limits()?;
         }
         if let Self::References { settings } = self {
+            settings.validate()?;
+        }
+        if let Self::Notes { settings } = self {
             settings.validate()?;
         }
         if let Self::Style { style } = self {
@@ -2119,6 +2130,7 @@ impl PlotEdit {
             Self::Components { settings } => plot.components.clone_from(settings),
             Self::Axes { settings } => plot.axes.clone_from(settings),
             Self::References { settings } => plot.references.clone_from(settings),
+            Self::Notes { settings } => plot.notes.clone_from(settings),
             Self::Style { style } => plot.style.clone_from(style),
             Self::Look { preset, size } => {
                 plot.style = preset.style_over(&plot.style);

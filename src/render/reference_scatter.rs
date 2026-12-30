@@ -423,6 +423,7 @@ fn how_coloured_points_and_density_look() -> Result<()> {
             components: &look.components,
             axes: &look.axes,
             references: &look.references,
+            notes: &look.notes,
             style: &PlotStyle::default(),
         };
         let image = render_bitmap(&figure, 96.0)?;

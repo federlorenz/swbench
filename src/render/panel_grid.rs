@@ -51,18 +51,18 @@ fn readings() -> String {
     text
 }
 
-fn field(name: &str) -> String {
+pub(super) fn field(name: &str) -> String {
     match name {
         "time" => "timestamp".to_owned(),
         name => format!("study_{name}"),
     }
 }
 
-fn fields(names: &[&str]) -> Vec<String> {
+pub(super) fn fields(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| field(name)).collect()
 }
 
-fn grid(down: &[&str]) -> PlotPanel {
+pub(super) fn grid(down: &[&str]) -> PlotPanel {
     PlotPanel {
         enabled: true,
         variables: fields(&["arm", "season"]),
@@ -75,7 +75,12 @@ fn grid(down: &[&str]) -> PlotPanel {
 }
 
 /// A plot with the seasons across and the arms down, `groups` as series.
-fn settings(plot_type: PlotType, x: &[&str], y: &[&str], groups: &[&str]) -> PlotSettings {
+pub(super) fn settings(
+    plot_type: PlotType,
+    x: &[&str],
+    y: &[&str],
+    groups: &[&str],
+) -> PlotSettings {
     let mut settings = PlotSettings {
         general: PlotGeneral {
             plot_type,
@@ -91,13 +96,13 @@ fn settings(plot_type: PlotType, x: &[&str], y: &[&str], groups: &[&str]) -> Plo
     settings
 }
 
-struct Study {
-    folder: tempfile::TempDir,
-    revision: crate::model::Revision,
+pub(super) struct Study {
+    pub folder: tempfile::TempDir,
+    pub revision: crate::model::Revision,
 }
 
 impl Study {
-    fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         let folder = tempfile::tempdir()?;
         let file = folder.path().join("study.csv");
         std::fs::write(&file, readings())?;
@@ -105,7 +110,7 @@ impl Study {
         Ok(Self { folder, revision })
     }
 
-    fn plot(&self, settings: &PlotSettings) -> Result<PreparedPlot> {
+    pub fn plot(&self, settings: &PlotSettings) -> Result<PreparedPlot> {
         let mut table = TableHistory::new(TableLayout::Full);
         if settings.general.plot_type == PlotType::Estimates {
             // One row for each household and season.
@@ -126,10 +131,20 @@ impl Study {
 
     /// The plot drawn as a picture and as SVG text, and its panels' ranges.
     fn draw(&self, settings: &PlotSettings) -> Result<(Bitmap, String, Vec<DrawnRange>)> {
+        let (image, svg, ranges, _) = self.draw_noted(settings)?;
+        Ok((image, svg, ranges))
+    }
+
+    /// The same, with what became of its notes.
+    pub fn draw_noted(
+        &self,
+        settings: &PlotSettings,
+    ) -> Result<(Bitmap, String, Vec<DrawnRange>, Vec<NoteDrawn>)> {
         let plot = self.plot(settings)?;
         let panel: Vec<String> = settings.panel_variables().cloned().collect();
         let colors = series_colors(&plot, &panel, &mut SeriesColors::default())?;
         let ranges = std::cell::RefCell::new(Vec::new());
+        let notes = std::cell::RefCell::new(Vec::new());
         let figure = |drawn| Figure {
             plot: &plot,
             legend: &settings.legend,
@@ -141,24 +156,26 @@ impl Study {
                 order: &settings.panel.order,
                 rows_by: settings.panel_grid(),
                 drawn_ranges: drawn,
+                notes: Some(&notes),
                 ..PanelLayout::default()
             },
             colors: &colors,
             components: &settings.components,
             axes: &settings.axes,
             references: &settings.references,
+            notes: &settings.notes,
             style: &settings.style,
         };
         let image = render_bitmap(&figure(Some(&ranges)), 96.0)?;
         let path = self.folder.path().join("plot.svg");
         export(&figure(None), ExportFormat::Svg, &path)?;
         let svg = std::fs::read_to_string(&path)?;
-        Ok((image, svg, ranges.into_inner()))
+        Ok((image, svg, ranges.into_inner(), notes.into_inner()))
     }
 }
 
 /// Every plot type, with the seasons across and the arms down.
-fn every_type() -> Vec<(&'static str, PlotSettings)> {
+pub(super) fn every_type() -> Vec<(&'static str, PlotSettings)> {
     use PlotType::*;
     let mut plots = vec![
         ("line", settings(Line, &["time"], &["pm25"], &["household"])),
@@ -397,7 +414,7 @@ fn a_view_saved_without_a_grid_stays_as_it_was() -> Result<()> {
 }
 
 /// A view's steps for a plot, as the app would record them.
-fn view(settings: &PlotSettings) -> Result<TableHistory> {
+pub(super) fn view(settings: &PlotSettings) -> Result<TableHistory> {
     let mut history = TableHistory::new(TableLayout::Full);
     for edit in [
         PlotEdit::General {
@@ -411,6 +428,9 @@ fn view(settings: &PlotSettings) -> Result<TableHistory> {
         },
         PlotEdit::Components {
             settings: Box::new(settings.components.clone()),
+        },
+        PlotEdit::Notes {
+            settings: settings.notes.clone(),
         },
     ] {
         history.push(TableEdit::Plot { edit })?;
