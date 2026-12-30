@@ -34,7 +34,7 @@ struct ExpectedSeries {
 }
 
 /// A table as one source, its text columns as they are.
-fn import(path: &Path, cache: &Path) -> Result<crate::model::Revision> {
+pub(super) fn import(path: &Path, cache: &Path) -> Result<crate::model::Revision> {
     let file = ImportFile {
         path: path.to_owned(),
         sheet: None,

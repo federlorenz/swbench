@@ -168,15 +168,7 @@ pub(super) fn geometry(plot: &PreparedPlot, components: &PlotComponents) -> Resu
                     .iter()
                     .map(|point| (point.lon, point.lat, point.value))
                     .collect();
-                // Highest values on top; readings without a value beneath.
-                drawn
-                    .points
-                    .sort_by(|a, b| match (a.2.is_nan(), b.2.is_nan()) {
-                        (true, true) => std::cmp::Ordering::Equal,
-                        (true, false) => std::cmp::Ordering::Less,
-                        (false, true) => std::cmp::Ordering::Greater,
-                        _ => a.2.total_cmp(&b.2),
-                    });
+                highest_last(&mut drawn.points);
                 for point in &drawn.points {
                     include(point.2);
                 }
@@ -211,6 +203,17 @@ pub(super) fn geometry(plot: &PreparedPlot, components: &PlotComponents) -> Resu
         cell_range: (coloured && range.0 <= range.1).then_some(range),
         ..Geometry::plain(XAxis::Numeric, marks, extents, false)
     })
+}
+
+/// Puts the highest values last, to be drawn on top, and points without a
+/// value first.
+fn highest_last(points: &mut [(f64, f64, f64)]) {
+    points.sort_by(|a, b| match (a.2.is_nan(), b.2.is_nan()) {
+        (true, true) => std::cmp::Ordering::Equal,
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.2.total_cmp(&b.2),
+    });
 }
 
 /// A series' extent, grown to take in the overlays and background the map
@@ -517,6 +520,62 @@ fn segments(points: &[MapPoint]) -> Vec<Segment> {
 const MISSING: RGBColor = RGBColor(150, 150, 150);
 
 impl<DB: DrawingBackend> PanelPainter<'_, DB> {
+    /// The colour of a value on the colour scale, grey without one; the
+    /// series' own colour where nothing is coloured by value.
+    pub(super) fn colored(&self, value: f64, opacity: f64, mark: &SeriesMark) -> RGBAColor {
+        match self.color_range {
+            Some(_) if value.is_nan() => faded(opaque(MISSING), opacity * 0.6),
+            Some((low, high)) => {
+                let [r, g, b] = self.colormap.color((value - low) / (high - low));
+                faded(opaque(RGBColor(r, g, b)), opacity)
+            }
+            None => mark.faded(opacity),
+        }
+    }
+
+    /// Points as (X, Y, value), in the order they are drawn: one marker for
+    /// each screen position, the last there, which has the highest value.
+    fn colored_points(&self, points: &[(f64, f64, f64)], mark: &SeriesMark) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        let mut shown = Vec::new();
+        for (count, &(x, y, value)) in points.iter().enumerate().rev() {
+            if count % 8192 == 0 {
+                records::check_cancelled()?;
+            }
+            if self.window.contains((x, y)) {
+                let at = (self.to_pixel)(x, y);
+                if seen.insert(at) {
+                    shown.push((at, value));
+                }
+            }
+        }
+        for (count, &(point, value)) in shown.iter().rev().enumerate() {
+            if count % 8192 == 0 {
+                records::check_cancelled()?;
+            }
+            self.colored_marker(point, value, mark)?;
+        }
+        Ok(())
+    }
+
+    /// A marker at `point` on the drawing, in the colour of its value.
+    pub(super) fn colored_marker(
+        &self,
+        point: (i32, i32),
+        value: f64,
+        mark: &SeriesMark,
+    ) -> Result<()> {
+        let components = self.components;
+        let opacity = mark
+            .opacity
+            .unwrap_or(f64::from(components.marker_opacity) / 100.0);
+        let radius = self
+            .px(mark.marker_size.unwrap_or(components.marker_size))
+            .max(1);
+        let color = self.colored(value, opacity, mark);
+        draw_marker(self.area, point, radius, mark.marker, color)
+    }
+
     /// A map series' points, track lines or grid cells: in the colour of
     /// their value where the map is coloured by one, else in the series'.
     pub(super) fn map(&self, map: &MapMarks, mark: &SeriesMark) -> Result<()> {
@@ -525,42 +584,11 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
             to_pixel,
             window,
             pixel_scale,
-            components,
-            colormap,
-            color_range,
             ..
         } = self;
         let draw_error = |error| anyhow!("{error}");
-        let px = |pixels: u32| (f64::from(pixels) * pixel_scale).round() as i32;
-        let colored = |value: f64, opacity: f64| -> RGBAColor {
-            match color_range {
-                Some(_) if value.is_nan() => faded(opaque(MISSING), opacity * 0.6),
-                Some((low, high)) => {
-                    let [r, g, b] = colormap.color((value - low) / (high - low));
-                    faded(opaque(RGBColor(r, g, b)), opacity)
-                }
-                None => mark.faded(opacity),
-            }
-        };
-        let opacity = mark
-            .opacity
-            .unwrap_or(f64::from(components.marker_opacity) / 100.0);
-        // One marker per screen position: the highest value's, which is
-        // drawn last.
-        let radius = px(mark.marker_size.unwrap_or(components.marker_size)).max(1);
-        let mut seen = std::collections::HashSet::new();
-        let mut shown = Vec::new();
-        for (count, &(x, y, value)) in map.points.iter().enumerate().rev() {
-            if count % 8192 == 0 {
-                records::check_cancelled()?;
-            }
-            if window.contains((x, y)) && seen.insert(to_pixel(x, y)) {
-                shown.push((to_pixel(x, y), value));
-            }
-        }
-        for &(point, value) in shown.iter().rev() {
-            draw_marker(area, point, radius, mark.marker, colored(value, opacity))?;
-        }
+        let colored = |value: f64, opacity: f64| self.colored(value, opacity, mark);
+        self.colored_points(&map.points, mark)?;
         let width = (mark.width * pixel_scale).round().max(1.0) as u32;
         for (count, &(a, b, value)) in map.segments.iter().enumerate() {
             if count % 8192 == 0 {

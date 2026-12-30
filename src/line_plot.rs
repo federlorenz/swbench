@@ -152,6 +152,26 @@ pub fn validate_plot(names: &[String], kinds: &[FieldKind], plot: &PlotSettings)
                 .push("Colour: select at most one column.".to_owned()),
         }
     }
+    if plot_type == PlotType::Scatter {
+        match plot.general.point_color.as_slice() {
+            [] => {}
+            [column] => match kind(column) {
+                None => issues.general.push(format!(
+                    "Colour: {column} is unavailable in the current view."
+                )),
+                Some(kind) if !(numerical(kind) || kind == FieldKind::Timestamp) => {
+                    issues.general.push(format!(
+                        "Colour: {column} must hold numbers or times. Group by it instead to \
+                         give each of its values a colour."
+                    ))
+                }
+                _ => {}
+            },
+            _ => issues
+                .general
+                .push("Colour: select at most one column.".to_owned()),
+        }
+    }
     // An events plot's marker column may hold any kind of value.
     if plot_type == PlotType::Events {
         match plot.general.marker.as_slice() {
@@ -287,6 +307,8 @@ pub enum SeriesData {
     Paths(Vec<Vec<(f64, Option<f64>)>>),
     /// Scatter points.
     Points(Vec<(f64, f64)>),
+    /// Scatter points coloured by a column.
+    Colored(ColoredPoints),
     /// The readings in each category, in category order, for box, bar and
     /// histogram plots. Histograms, and plots without a category column, have
     /// one category: `Value::Missing`.
@@ -334,6 +356,17 @@ pub struct Estimate {
     pub row: usize,
 }
 
+/// Scatter points and the colour column's value at each.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ColoredPoints {
+    pub points: Vec<(f64, f64)>,
+    /// As many as there are points, NaN where the column is blank; times in
+    /// milliseconds.
+    pub values: Vec<f64>,
+    /// Whether the values are times.
+    pub time: bool,
+}
+
 /// A reading on a map.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MapPoint {
@@ -360,6 +393,15 @@ impl MapPoint {
 }
 
 impl SeriesData {
+    /// A scatter series' points.
+    pub fn points(&self) -> Option<&[(f64, f64)]> {
+        match self {
+            Self::Points(points) => Some(points),
+            Self::Colored(colored) => Some(&colored.points),
+            _ => None,
+        }
+    }
+
     /// Roughly how much memory the series' readings take.
     pub fn memory_bytes(&self) -> usize {
         use std::mem::size_of;
@@ -370,6 +412,7 @@ impl SeriesData {
                 .map(|path| size_of::<Vec<()>>() + path.len() * size_of::<(f64, Option<f64>)>())
                 .sum(),
             Self::Points(points) => points.len() * size_of::<(f64, f64)>(),
+            Self::Colored(colored) => colored.points.len() * size_of::<(f64, f64, f64)>(),
             Self::Map(points) => points.len() * size_of::<MapPoint>(),
             Self::Estimates(estimates) => estimates
                 .iter()
@@ -1500,6 +1543,7 @@ fn prepare_values(
         .then(|| plot.general.rows.first().map(|name| include(name)))
         .flatten();
     let unit_slot = plot.general.unit().map(|name| include(name));
+    let color_slot = plot.general.point_color().map(|name| include(name));
     let mut projection = table.clone();
     projection.sort = None;
     projection.fields = Some(fields);
@@ -1509,7 +1553,7 @@ fn prepare_values(
     // their one category column, or none, with each Y column.
     let x_count = if scatter { x_slots.len() } else { 1 };
     let pairs = x_count * y_slots.len();
-    type Points = Vec<(f64, f64)>;
+    type Points = ColoredPoints;
     type Categories = BTreeMap<Value, Vec<f64>>;
     let mut points: BTreeMap<Vec<Value>, Vec<Points>> = BTreeMap::new();
     let mut values: BTreeMap<Vec<Value>, Vec<Categories>> = BTreeMap::new();
@@ -1543,14 +1587,23 @@ fn prepare_values(
             } else if scatter {
                 let series = points
                     .entry(key)
-                    .or_insert_with(|| vec![Points::new(); pairs]);
+                    .or_insert_with(|| vec![Points::default(); pairs]);
+                let color = color_slot.map(|slot| match row[slot] {
+                    Value::Timestamp(time) => (time as f64, true),
+                    ref value => (number(value).unwrap_or(f64::NAN), false),
+                });
                 for (x_index, &x_slot) in x_slots.iter().enumerate() {
                     let Some(x) = number(&row[x_slot]) else {
                         continue;
                     };
                     for (y_index, &y_slot) in y_slots.iter().enumerate() {
                         if let Some(y) = number(&row[y_slot]) {
-                            series[x_index * y_slots.len() + y_index].push((x, y));
+                            let pair = &mut series[x_index * y_slots.len() + y_index];
+                            pair.points.push((x, y));
+                            if let Some((value, time)) = color {
+                                pair.values.push(value);
+                                pair.time |= time;
+                            }
                         }
                     }
                 }
@@ -1646,7 +1699,7 @@ fn prepare_values(
             .iter()
             .flat_map(|x| plot.general.y.iter().map(move |y| (x, y)));
         for ((x, y), points) in columns.zip(pairs) {
-            if !points.is_empty() {
+            if !points.points.is_empty() {
                 let identity = identity(&key, Some(x), y);
                 series.push(PlotSeries {
                     bands: Bands::default(),
@@ -1654,7 +1707,10 @@ fn prepare_values(
                     marker_changes: Vec::new(),
                     label: identity.label(&plot.general),
                     identity,
-                    data: SeriesData::Points(points),
+                    data: match color_slot {
+                        Some(_) => SeriesData::Colored(points),
+                        None => SeriesData::Points(points.points),
+                    },
                 });
             }
         }
@@ -1863,6 +1919,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: [status.into(), "room".into()].into(),
             ..PlotSettings::default()
@@ -2056,6 +2113,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -2196,6 +2254,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -2262,6 +2321,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
             ..PlotSettings::default()
@@ -2302,6 +2362,7 @@ mod tests {
                     answer_separator: Default::default(),
                     no_answer: false,
                     color: Vec::new(),
+                    point_color: Vec::new(),
                 },
                 ..PlotSettings::default()
             },
@@ -2419,6 +2480,7 @@ mod tests {
                     answer_separator: Default::default(),
                     no_answer: false,
                     color: Vec::new(),
+                    point_color: Vec::new(),
                 },
                 ..PlotSettings::default()
             };
@@ -2451,6 +2513,7 @@ mod tests {
             answer_separator: Default::default(),
             no_answer: false,
             color: Vec::new(),
+            point_color: Vec::new(),
         };
         assert_eq!(identity.label(&general(PlotType::Box)), "pm");
         assert_eq!(identity.label(&general(PlotType::Scatter)), "room");
@@ -2529,6 +2592,7 @@ sampling_seconds = 120
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             ..PlotSettings::default()
         };

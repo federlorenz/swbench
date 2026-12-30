@@ -1,7 +1,13 @@
 //! Where a plot's parts go on its canvas: the legend beside the charts, and
 //! the range a heatmap's colours span.
+use super::{
+    plot_marks::{log_ticks, log_value},
+    time_ticks::TimeAxis,
+    ColorScale,
+};
 use crate::plot_view::{LegendPosition, PlotComponents};
 use anyhow::{anyhow, Result};
+use plotters::coord::{ranged1d::Ranged, types::RangedCoordf64};
 
 /// How a legend beside the charts shares the canvas with them, in pixels.
 pub struct LegendSpace {
@@ -61,24 +67,64 @@ pub fn beside_legend(
 /// colour limits the settings give. `None` for a plot without cells.
 pub fn color_range(
     cell_range: Option<(f64, f64)>,
+    scale: ColorScale,
     components: &PlotComponents,
 ) -> Result<Option<(f64, f64)>> {
-    Ok(match (cell_range, components.color_limits()) {
-        (Some((low, high)), Ok((typed_low, typed_high))) => {
-            let (low, high) = (typed_low.unwrap_or(low), typed_high.unwrap_or(high));
+    let Some((low, high)) = cell_range else {
+        return Ok(None);
+    };
+    let (typed_low, typed_high) = components
+        .color_limits(scale == ColorScale::Time)
+        .map_err(|error| anyhow!("{error}. Change it under Components."))?;
+    // Counts are typed as they are, also on a log scale.
+    let typed = |limit: Option<f64>| match (limit, scale) {
+        (Some(limit), ColorScale::Log) => {
             anyhow::ensure!(
-                low < high || (typed_low.is_none() && typed_high.is_none()),
-                "The colour limits leave no range: set the other limit too. Change it under \
-                 Components."
+                limit > 0.0,
+                "Colour limits on a log scale must be above zero. Change them under Components."
             );
-            // Cells of one value take the middle of the scale.
-            Some(if low == high {
-                (low - 0.5, high + 0.5)
-            } else {
-                (low, high)
-            })
+            Ok(Some(limit.log10()))
         }
-        (Some(_), Err(error)) => return Err(anyhow!("{error}. Change it under Components.")),
-        (None, _) => None,
-    })
+        (limit, _) => Ok(limit),
+    };
+    let (typed_low, typed_high) = (typed(typed_low)?, typed(typed_high)?);
+    let (low, high) = (typed_low.unwrap_or(low), typed_high.unwrap_or(high));
+    anyhow::ensure!(
+        low < high || (typed_low.is_none() && typed_high.is_none()),
+        "The colour limits leave no range: set the other limit too. Change it under \
+         Components."
+    );
+    // Cells of one value take the middle of the scale.
+    Ok(Some(match (low == high, scale) {
+        (false, _) => (low, high),
+        (true, ColorScale::Time) => (low - 1000.0, high + 1000.0),
+        (true, _) => (low - 0.5, high + 0.5),
+    }))
+}
+
+/// The colour bar's ticks and their labels, numbers as `format` writes them.
+pub fn color_ticks(
+    (low, high): (f64, f64),
+    scale: ColorScale,
+    format: impl Fn(f64) -> String,
+) -> (Vec<f64>, Vec<String>) {
+    match scale {
+        ColorScale::Linear => {
+            let ticks = RangedCoordf64::from(low..high).key_points(6);
+            let labels = ticks.iter().map(|&tick| format(tick)).collect();
+            (ticks, labels)
+        }
+        ColorScale::Log => {
+            let (ticks, _) = log_ticks(low, high, |ticks| ticks.len() <= 7);
+            let labels = ticks.iter().map(|&tick| format(log_value(tick))).collect();
+            (ticks, labels)
+        }
+        ColorScale::Time => {
+            let axis = TimeAxis::full(low.ceil() as i64, high.floor() as i64, |ticks, _| {
+                ticks.len() <= 7
+            });
+            let ticks = axis.ticks.iter().map(|&tick| tick as f64).collect();
+            (ticks, axis.labels)
+        }
+    }
 }

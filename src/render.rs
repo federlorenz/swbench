@@ -19,6 +19,8 @@ mod reference_counts;
 mod reference_marks;
 #[doc(hidden)]
 pub mod reference_renders;
+#[cfg(test)]
+mod reference_scatter;
 pub mod saved;
 pub mod styled;
 pub mod time_ticks;
@@ -287,6 +289,22 @@ impl PreparedPlot {
                         .filter_map(|&(x, y)| Some((log(log_x, x)?, log(log_y, y)?)))
                         .collect(),
                 ),
+                SeriesData::Colored(colored) => {
+                    let kept = |(&(x, y), &value): (&(f64, f64), &f64)| {
+                        Some(((log(log_x, x)?, log(log_y, y)?), value))
+                    };
+                    let (points, values) = colored
+                        .points
+                        .iter()
+                        .zip(&colored.values)
+                        .filter_map(kept)
+                        .unzip();
+                    SeriesData::Colored(crate::line_plot::ColoredPoints {
+                        points,
+                        values,
+                        time: colored.time,
+                    })
+                }
                 // Maps keep degrees on both axes.
                 SeriesData::Map(points) => SeriesData::Map(points.clone()),
                 SeriesData::Values(categories) if plot_type == PlotType::Histogram => {
@@ -1351,11 +1369,39 @@ enum Marks {
 struct Scatter {
     /// Bland–Altman coordinates, when shown; else the series' own points.
     moved: Option<Vec<(f64, f64)>>,
+    /// The points of every series of a panel when a column colours them,
+    /// in the order drawn, kept with its first. None where they are not.
+    colored: Option<Vec<ColoredMark>>,
+    /// The density cells of every series of a panel, kept with its first:
+    /// each as (left, bottom, right, top) with its count, or the count's
+    /// log10 on a log colour scale. None where the points are drawn.
+    density: Option<Vec<([f64; 4], f64)>>,
     fit: Option<LinearFit>,
     agreement: Option<Agreement>,
     errors: Option<crate::scatter_fit::ErrorMetrics>,
     /// The X range of the points, which a fitted line spans.
     x_span: (f64, f64),
+}
+
+/// What a colour scale's values are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ColorScale {
+    #[default]
+    Linear,
+    /// log10 of what they show.
+    Log,
+    /// Times in milliseconds.
+    Time,
+}
+
+/// A scatter point in the colour of its value.
+#[derive(Clone, Copy, Debug)]
+struct ColoredMark {
+    at: (f64, f64),
+    /// NaN without one.
+    value: f64,
+    /// Which series it is of.
+    series: usize,
 }
 
 struct Bar {
@@ -1406,8 +1452,11 @@ struct Geometry {
     /// A bar plot on its side: categories up the Y axis, from the first at
     /// the top, and values along X.
     horizontal: bool,
-    /// The range of a heatmap's cell values, across every panel.
+    /// The range of the values coloured, such as a heatmap's cells, across
+    /// every panel.
     cell_range: Option<(f64, f64)>,
+    /// What those values are, for the colour bar's ticks.
+    color_scale: ColorScale,
     /// Whether every heatmap cell holds one reading, such as an aggregated
     /// mean, so its statistic is that reading.
     single_readings: bool,
@@ -2480,11 +2529,13 @@ fn draw_plot<DB: DrawingBackend>(
     let stroke = px(2).max(1) as u32;
     let hairline = px(1).max(1) as u32;
     let geometry = plot.geometry(components, &panels, panel_variables, value_log)?;
-    // A heatmap, or a map coloured by value, shows a colour bar in place of
-    // a legend.
-    let color_mapped =
-        heatmap || (plot.general.plot_type == PlotType::Map && geometry.cell_range.is_some());
     let plot_type = plot.general.plot_type;
+    // A heatmap, or a map or scatter plot coloured by value, shows a colour
+    // bar in place of a legend, unless its groups' lines need one.
+    let color_mapped = heatmap
+        || (matches!(plot_type, PlotType::Map | PlotType::Scatter)
+            && geometry.cell_range.is_some()
+            && !components.draws_group_lines(plot_type, panels.iter().map(|p| p.series.len())));
     let references = &references.with_no_effect(plot_type, components.no_effect);
     anyhow::ensure!(
         !(value_log && plot_type == PlotType::Estimates && components.no_effect == NoEffect::Zero),
@@ -2730,14 +2781,11 @@ fn draw_plot<DB: DrawingBackend>(
     let count = cells.len();
     let panel_count = panels.len();
     // The colour bar's ticks, and the strip it takes at the right.
-    let color_range = layout::color_range(geometry.cell_range, components)?;
-    let color_bar = color_range.filter(|_| settings.show).map(|(low, high)| {
-        let ticks: Vec<f64> = RangedCoordf64::from(low..high).key_points(6);
-        let labels: Vec<String> = ticks
-            .iter()
-            .map(|&tick| color_bar_style.numbers.format(tick, format_number))
-            .collect();
-        (ticks, labels)
+    let color_range = layout::color_range(geometry.cell_range, geometry.color_scale, components)?;
+    let color_bar = color_range.filter(|_| settings.show).map(|range| {
+        layout::color_ticks(range, geometry.color_scale, |tick| {
+            color_bar_style.numbers.format(tick, format_number)
+        })
     });
     if let Some((_, labels)) = &color_bar {
         let widest = labels
@@ -3246,6 +3294,15 @@ fn draw_plot<DB: DrawingBackend>(
             }
             for &index in &panel.series {
                 painter.series(index, &series[index], &marks[index])?;
+            }
+            for &index in &panel.series {
+                if let Marks::Points(Scatter {
+                    colored: Some(points),
+                    ..
+                }) = &geometry.marks[index]
+                {
+                    painter.colored_scatter(points, &marks)?;
+                }
             }
             if plot_type == PlotType::Scatter {
                 painter.scatter_lines(&marks, axes)?;
@@ -4159,6 +4216,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -4373,6 +4431,7 @@ mod tests {
             answer_separator: Default::default(),
             no_answer: false,
             color: Vec::new(),
+            point_color: Vec::new(),
         };
         let draw = |settings: &PlotSettings, style: &PlotStyle| -> Result<Bitmap> {
             let series = prepare_plot(&workspace, &revision, &table, settings)?;
@@ -4614,6 +4673,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
             ..PlotSettings::default()
@@ -4774,6 +4834,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -4896,6 +4957,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             ..PlotSettings::default()
         };
@@ -5062,6 +5124,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: ["site".to_owned()].into(),
             ..PlotSettings::default()
@@ -5938,6 +6001,7 @@ mod tests {
                 low: Vec::new(),
                 high: Vec::new(),
                 color: Vec::new(),
+                point_color: Vec::new(),
                 ..PlotGeneral::default()
             },
             groups: ["room".to_owned()].into(),
@@ -6103,6 +6167,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: ["arm".to_owned()].into(),
             ..PlotSettings::default()
@@ -6246,6 +6311,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
             ..PlotSettings::default()
@@ -6429,6 +6495,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -6787,6 +6854,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -6914,6 +6982,7 @@ mod tests {
                     answer_separator: Default::default(),
                     no_answer: false,
                     color: Vec::new(),
+                    point_color: Vec::new(),
                 },
                 groups: [group.to_owned()].into(),
                 ..PlotSettings::default()
@@ -7003,6 +7072,7 @@ mod tests {
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -7205,6 +7275,7 @@ mod tests {
             answer_separator: Default::default(),
             no_answer: false,
             color: Vec::new(),
+            point_color: Vec::new(),
         };
         let axes = |x: (&str, &str), y: (&str, &str)| PlotAxes {
             x_min: x.0.into(),
@@ -7473,6 +7544,7 @@ optional = true
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: vec!["gps_PM2.5".into()],
+                point_color: Vec::new(),
             },
             ..PlotSettings::default()
         };
@@ -7568,6 +7640,7 @@ optional = true
                 &PlotSettings {
                     general: PlotGeneral {
                         color: Vec::new(),
+                        point_color: Vec::new(),
                         ..settings.general.clone()
                     },
                     ..settings.clone()
@@ -7575,6 +7648,7 @@ optional = true
             )?,
             PlotGeneral {
                 color: Vec::new(),
+                point_color: Vec::new(),
                 ..settings.general.clone()
             },
             vec![None],
@@ -7850,6 +7924,7 @@ optional = true
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             ..PlotSettings::default()
         };
@@ -8031,6 +8106,7 @@ optional = true
                 answer_separator: Default::default(),
                 no_answer: false,
                 color: Vec::new(),
+                point_color: Vec::new(),
             },
             ..PlotSettings::default()
         };

@@ -43,6 +43,28 @@ One numeric column against another, a marker per reading: for comparing a sensor
 - **Write bias, MAE and RMSE of Y − X** lists, for each group, how far Y is from X: the mean difference (bias), the mean absolute difference (MAE) and the root mean square difference (RMSE), in Y's unit. Put the sensor on Y and the reference on X to evaluate a sensor; with **Match readings** the two can come from different monitors.
 - Markers' shape, size and opacity are set under **Style → Series** (**Marker**, **Marker size**, **Opacity**); translucent markers darken where readings pile up.
 
+### Points coloured by a column
+
+**Colour by**, under **General**, gives each point the colour of its number or time in another column, with a colour bar:
+
+- by relative humidity, it shows whether a sensor reads high when the air is damp;
+- by **Datetime**, it shows whether a sensor drifts: early and late points lie apart.
+
+Points without a value there are grey. Points are drawn in a mixed order, the same each time, so that neither high nor late values cover the others. Groups then have no colours of their own: show them as panels to tell them apart. Where a fitted line or limits of agreement are drawn for several groups, the legend stays, to name the lines.
+
+To give each value of a text column a colour, group by it instead.
+
+### Too many points to tell apart
+
+**Components → Marks → Density** draws a grid instead of the points: each cell's colour is how many points fall in it, of every group in the panel.
+
+- **Cells across and up** sets how fine the grid is: 50 at first, from 5 to 200. It spans all the points, and every panel has the same cells, so their counts compare. With typed axis limits that show only part of the points, use more cells.
+- **Log colour scale** tells sparse cells apart where a few cells hold most of the points, as with readings that are mostly low.
+- Fitted lines, limits of agreement and errors are still worked out from the points themselves.
+- A PDF of a density plot stays small, however many points there are.
+
+**Colour from** and **Colour to** fix either colour bar's range, as dates where it shows times, and **Style → Heatmap cells** sets the colour map.
+
 ## Box
 
 The spread of readings in each category of the text X columns (or one box per Y column without any): the quartiles as the box, the median as a line, and whiskers to the furthest reading within 1.5 times the box's height.

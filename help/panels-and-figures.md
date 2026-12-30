@@ -50,7 +50,7 @@ The demo's grid has two columns: the PM2.5 line plot spans both across the top, 
 
 ### Overlay
 
-Every plot on one set of axes. Line and scatter plots over the same kind of X (all times, or all numbers) can be overlaid. Y columns in two different units get two Y axes: the first plot's on the left, the other on the right, as Matplotlib's `twinx`. **Options** shows which columns go on each side before you apply it.
+Every plot on one set of axes. Line and scatter plots over the same kind of X (all times, or all numbers) can be overlaid. A scatter plot coloured by a column or shown as density needs a colour bar, so it goes in a grid. Y columns in two different units get two Y axes: the first plot's on the left, the other on the right, as Matplotlib's `twinx`. **Options** shows which columns go on each side before you apply it.
 
 ![PM2.5 at the two sites on the left axis, and the climate logger's room temperature on a right-hand axis.](figure-overlay.png)
 

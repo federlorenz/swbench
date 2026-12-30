@@ -295,6 +295,24 @@ demo's views or how plots are drawn, draw them again with
      mean of |Y − X| and the square root of the mean of (Y − X)², over the
      points with both coordinates, as measured (also in the Bland–Altman
      view, and on log axes), and the point count.
+     **Colour by**, under **General**, colours each point by its number or
+     time in another column through the heatmap's colour map, with a colour
+     bar in place of the legend; points without a value are grey, beneath
+     the others. A panel's points, of all its groups, are drawn in a mixed
+     order that is the same each time, so that neither the last readings nor
+     the last group covers the others, and one marker is drawn at each
+     screen position. Where fitted lines or limits of agreement are drawn
+     for several groups of a panel, the legend stays, to name them.
+     **Marks → Density** counts the points in a grid of **Cells across and
+     up** (5 to 200, 50 at first) over the range of all the plot's points,
+     as NumPy's `histogram2d` counts them (a cell takes in its low edges,
+     and the last its high ones too). The points of every group of a panel
+     are counted together, and every panel has the same cells. On log axes
+     the cells are equally wide on the axis; in the Bland–Altman view the
+     points as moved are counted. **Log colour scale** colours cells by the
+     logarithm of their counts. **Colour from** and **Colour to** fix either
+     colour scale, as dates where it shows times and as counts on a log
+     scale. Fits and errors are of the points, however they are shown.
    - **Box** draws a box for each category of the text X columns (or one
      per Y column without any): the quartiles, the median, and whiskers to
      the furthest reading within 1.5 times the interquartile range.
@@ -826,7 +844,8 @@ demo's views or how plots are drawn, draw them again with
    and searched. Lines, points and text in an SVG or PDF stay sharp at any
    size; a map's background image keeps the canvas's resolution. A scatter
    of very many points makes a large PDF, about 3 MB for 20,000 see-through
-   points: a PNG is smaller past that. **Save a record**, on by default, writes a text file
+   points: a PNG is smaller past that, and a density plot's PDF stays
+   small. **Save a record**, on by default, writes a text file
    beside every export saying how it was made: see
    [Export records](#export-records).
    Use **Canvas** to toggle major or minor gridlines (their colours are set
