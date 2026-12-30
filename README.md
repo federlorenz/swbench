@@ -48,7 +48,7 @@ Point it at a folder of logfiles from your loggers, or sign in to your ODK serve
 - **One portable dataset file** (`.swb`) with the readings, metadata and every view, which opens on any computer without the original files.
 - Every change is an **undoable step**; saved views apply again to new data, and steps can be exported and applied to another dataset.
 - **Steps from an assistant:** ask a language model for a view's steps (the app downloads and runs suggested models on your computer, or asks a server you run or Anthropic's API), or copy a prompt into any chat assistant and paste its reply; the app checks the steps it proposes before applying them.
-- **Export** tables as CSV or Parquet (with typed columns, for Python and R), and plots and figures as PNG or SVG. Each gets a **record** beside it: a text file with its source files, filters, steps, the rows each left and what is plotted. The command line redraws a paper's tables and figures from the dataset.
+- **Export** tables as CSV or Parquet (with typed columns, for Python and R), and plots and figures as PNG (up to 600 DPI), SVG or PDF, sized in pixels, mm or inches. Each gets a **record** beside it: a text file with its source files, filters, steps, the rows each left and what is plotted. The command line redraws a paper's tables and figures from the dataset.
 - **Handles time zones properly**: each source keeps its own clock, and tables show source-local time or UTC.
 - **Works offline.** Your data stays in your files; the app goes online only when you ask it to, such as for a street map, an ODK server or an assistant.
 - **Built-in help, a demo dataset** with an example of every plot type, **and a demo project** of four linked datasets.
@@ -133,8 +133,8 @@ swbench export <dataset.swb> <records.csv>
 swbench apply-steps <dataset.swb> <steps.json> <table.csv|table.parquet>
 swbench export-views <dataset.swb> <views.json>
 swbench import-views <dataset.swb> <views.json> <output.swb>
-swbench render <dataset.swb> "<saved view>" <figure.png|svg> [--dpi N]
-swbench render-all <dataset.swb> <folder> [--svg] [--dpi N]
+swbench render <dataset.swb> "<saved view>" <figure.png|svg|pdf> [--dpi N]
+swbench render-all <dataset.swb> <folder> [--svg|--pdf] [--dpi N]
 swbench summary <dataset.swb>
 swbench propose <sample.csv> <timestamp-column>
 swbench eval-prompts <set.toml> <folder> [--prompt full|compact|bare]

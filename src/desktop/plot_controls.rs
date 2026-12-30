@@ -19,6 +19,7 @@ use crate::{
         HistogramScale, HistogramView, LegendPosition, LineStyle, MapMarks, NoEffect, PairSummary,
         PlotAxes, PlotComponents, PlotEdit, PlotGeneral, PlotLegend, PlotReferences, PlotSettings,
         PlotType, PlotVisual, ReferenceAxis, ReferenceLine, RowShare, ScatterFit, ScatterView,
+        SizeUnit,
     },
     table_view::{Percentile, TableEdit},
 };
@@ -85,15 +86,53 @@ pub(super) fn visual_controls(ui: &mut egui::Ui, visual: &mut PlotVisual) {
                 );
         });
     });
-    for (label, value, range) in [
+    let unit = &mut visual.size_unit;
+    choose(ui, "Size in", unit, SizeUnit::ALL, SizeUnit::label);
+    let unit = *unit;
+    for (label, pixels, range) in [
         ("Canvas width", &mut visual.width, PlotVisual::WIDTH),
         ("Canvas height", &mut visual.height, PlotVisual::HEIGHT),
-        ("PNG export DPI", &mut visual.dpi, PlotVisual::DPI),
     ] {
         ui.horizontal_wrapped(|ui| {
             ui.label(label);
-            ui.add(egui::DragValue::new(value).range(range));
+            if unit == SizeUnit::Pixels {
+                ui.add(egui::DragValue::new(pixels).range(range));
+                return;
+            }
+            let scale = unit.per_pixel();
+            let decimals = if unit == SizeUnit::Inches { 2 } else { 1 };
+            let mut size = f64::from(*pixels) * scale;
+            let edited = egui::DragValue::new(&mut size)
+                .range(f64::from(*range.start()) * scale..=f64::from(*range.end()) * scale)
+                .speed(scale)
+                .fixed_decimals(decimals)
+                .suffix(match unit {
+                    SizeUnit::Inches => " in",
+                    _ => " mm",
+                });
+            if ui
+                .add(edited)
+                .on_hover_text(
+                    "Many journals ask for about 90 mm (3.5 in) for one column and 180 mm \
+                     (7 in) for two",
+                )
+                .changed()
+            {
+                *pixels = ((size / scale).round() as u32).clamp(*range.start(), *range.end());
+            }
         });
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label("PNG export DPI");
+        ui.add(egui::DragValue::new(&mut visual.dpi).range(PlotVisual::DPI));
+    });
+    ui.weak(format!(
+        "A PNG of {} × {} pixels.",
+        visual.scaled(visual.width),
+        visual.scaled(visual.height)
+    ));
+    if unit != SizeUnit::Pixels {
+        ui.weak("Text sizes are in pixels of 0.75 pt: 9 is close to 7 pt.");
     }
     ui.weak("Fonts, text sizes and colours are set under Style.");
 }
@@ -109,7 +148,7 @@ fn export_controls(
     ui.separator();
     ui.label("Export");
     ui.horizontal(|ui| {
-        for format in [ExportFormat::Png, ExportFormat::Svg] {
+        for format in ExportFormat::ALL {
             let extension = format.extension();
             let button = egui::Button::new(format!("{}…", extension.to_uppercase()));
             if !ui.add_enabled(display.can_export(), button).clicked() {
@@ -131,7 +170,10 @@ fn export_controls(
             }
         }
     });
-    ui.weak("Exports use the applied settings: PNG at the export DPI, SVG at the canvas size.");
+    ui.weak(
+        "Exports use the applied settings: PNG at the export DPI, SVG and PDF at the canvas \
+         size.",
+    );
     record_choice(ui, no_records);
     if !display.export_message.is_empty() {
         ui.label(&display.export_message);

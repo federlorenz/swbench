@@ -1539,8 +1539,8 @@ impl Desktop {
                 }
                 Export => {
                     ui.weak(
-                        "Exports the figure as applied: PNG at the export DPI, SVG at the \
-                         canvas size.",
+                        "Exports the figure as applied: PNG at the export DPI, SVG and PDF \
+                         at the canvas size.",
                     );
                     // Only a finished drawing of the applied figure: its
                     // settings and its plots together.
@@ -1567,7 +1567,7 @@ impl Desktop {
                         }
                     }
                     ui.horizontal(|ui| {
-                        for format in [ExportFormat::Png, ExportFormat::Svg] {
+                        for format in ExportFormat::ALL {
                             if ui
                                 .add_enabled(
                                     ready && figures.export.is_none(),

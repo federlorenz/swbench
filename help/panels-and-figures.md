@@ -43,7 +43,7 @@ A figure has its own sections: its plots and layout, and its history, in the lef
 - **Options**: **Grid** or **Overlay**, **Labels** ((a), (b), (c), optionally with each plot's title), and **Share X range**, which gives time series one time range with dates only along the bottom.
 - **Legend**: one legend for the figure, or a legend for each plot.
 - **Visual**, **Canvas** and **Style**: the figure's size, DPI, gridlines, title and part labels, and settings laid over every plot's own style, such as one font for the whole figure. **Style presets** at the top of **Style** save the figure's look, or give it one saved from a plot or another figure.
-- **Export**: PNG or SVG of the whole figure.
+- **Export**: PNG, SVG or PDF of the whole figure.
 - **History**: the figure's own steps, with **Export steps…** and **Import steps…**.
 
 The demo's grid has two columns: the PM2.5 line plot spans both across the top, and the box and bar plots share the row below, each labelled with its letter and title.

@@ -90,6 +90,9 @@ pub(super) struct CoverageViews {
     message: String,
 }
 
+/// The smallest canvas a coverage map is drawn on.
+const MIN_SIZE: (u32, u32) = (480, 320);
+
 /// The settings a coverage map is drawn with: a heatmap of completeness,
 /// from 0 to 100%, its incomplete windows outlined.
 fn map_settings(coverage: &Coverage, width: u32) -> (PlotSettings, PlotStyle) {
@@ -99,8 +102,8 @@ fn map_settings(coverage: &Coverage, width: u32) -> (PlotSettings, PlotStyle) {
         ..PlotSettings::default()
     };
     settings.visual = PlotVisual {
-        width: width.clamp(*PlotVisual::WIDTH.start(), *PlotVisual::WIDTH.end()),
-        height: (150 + 22 * rows).clamp(*PlotVisual::HEIGHT.start(), *PlotVisual::HEIGHT.end()),
+        width: width.clamp(MIN_SIZE.0, *PlotVisual::WIDTH.end()),
+        height: (150 + 22 * rows).clamp(MIN_SIZE.1, *PlotVisual::HEIGHT.end()),
         ..settings.visual
     };
     settings.components = PlotComponents {
@@ -285,7 +288,7 @@ impl Desktop {
         ));
         ui.horizontal_wrapped(|ui| {
             ui.label("Export:");
-            for format in [ExportFormat::Png, ExportFormat::Svg] {
+            for format in ExportFormat::ALL {
                 let extension = format.extension();
                 if ui
                     .button(format!("Map {}…", extension.to_uppercase()))
@@ -340,7 +343,7 @@ impl Desktop {
         key: &Key,
     ) {
         let width = ui.available_width().max(1.0) as u32;
-        let width = width.clamp(*PlotVisual::WIDTH.start(), *PlotVisual::WIDTH.end());
+        let width = width.clamp(MIN_SIZE.0, *PlotVisual::WIDTH.end());
         let pixels_per_point = ui.ctx().pixels_per_point();
         let stale = self
             .open
@@ -830,7 +833,7 @@ fn record_of(coverage: &Coverage) -> Shown {
     }
 }
 
-/// Export the map at its canvas size, as PNG at the export DPI or as SVG.
+/// Export the map at its canvas size, as PNG at the export DPI, or as SVG or PDF.
 fn export_map(
     coverage: &Coverage,
     plot: &PreparedPlot,

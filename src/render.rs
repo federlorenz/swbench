@@ -11,6 +11,7 @@ mod panel_painter;
 pub mod plot_fonts;
 pub mod plot_legend;
 pub mod plot_marks;
+mod plot_pdf;
 pub mod plot_text;
 #[cfg(test)]
 mod reference_counts;
@@ -1046,7 +1047,7 @@ pub fn render_bitmap(figure: &impl Drawable, dpi: f64) -> Result<Bitmap> {
     let visual = figure.visual();
     let (width, height) = (side(visual.width), side(visual.height));
     anyhow::ensure!(
-        width.max(height) <= 2 * PlotVisual::MAX_BITMAP_SIDE as usize,
+        width.max(height) <= PlotVisual::MAX_BITMAP_SIDE as usize,
         "The plot is too large to draw"
     );
     // Supersampling quadruples the pixels, so very large figures skip it.
@@ -1164,19 +1165,54 @@ fn downsample(pixels: &[u8], (width, height): (usize, usize), factor: usize) -> 
 pub enum ExportFormat {
     Png,
     Svg,
+    Pdf,
 }
 
 impl ExportFormat {
+    pub const ALL: [Self; 3] = [Self::Png, Self::Svg, Self::Pdf];
+
+    /// The format a file's extension asks for.
+    pub fn of(path: &std::path::Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?;
+        Self::ALL
+            .into_iter()
+            .find(|format| format.extension().eq_ignore_ascii_case(extension))
+    }
+
     pub fn extension(self) -> &'static str {
         match self {
             Self::Png => "png",
             Self::Svg => "svg",
+            Self::Pdf => "pdf",
         }
     }
 }
 
-/// Write the figure to a file. PNG uses the visual settings' DPI; SVG declares
-/// the canvas size in reference pixels, which viewers show at 96 DPI.
+/// The figure as an SVG, which declares the canvas size in reference pixels:
+/// viewers show it at 96 DPI.
+fn svg_text(figure: &impl Drawable) -> Result<String> {
+    // Plotters writes whole-number coordinates, so draw at four times the
+    // canvas size for quarter-pixel detail, then declare the canvas size so
+    // that viewers show it at its intended size.
+    const DETAIL: u32 = 4;
+    let visual = figure.visual();
+    let (width, height) = (visual.width, visual.height);
+    let svg = map_marks::with_embedded_rasters(f64::from(DETAIL), || {
+        let mut svg = String::new();
+        {
+            let area = SVGBackend::with_string(&mut svg, (width * DETAIL, height * DETAIL))
+                .into_drawing_area();
+            figure.draw_onto(&area, f64::from(DETAIL))?;
+        }
+        Ok(svg)
+    })?;
+    figure.check()?;
+    let drawn = format!(r#"width="{}" height="{}""#, width * DETAIL, height * DETAIL);
+    Ok(svg.replacen(&drawn, &format!(r#"width="{width}" height="{height}""#), 1))
+}
+
+/// Write the figure to a file. PNG uses the visual settings' DPI; SVG and PDF
+/// have the canvas size, and a PDF holds the fonts it uses.
 pub fn export(figure: &impl Drawable, format: ExportFormat, path: &std::path::Path) -> Result<()> {
     let visual = figure.visual();
     visual.validate()?;
@@ -1210,24 +1246,13 @@ pub fn export(figure: &impl Drawable, format: ExportFormat, path: &std::path::Pa
                 .with_context(|| format!("Could not write {}", path.display()))?;
         }
         ExportFormat::Svg => {
-            // Plotters writes whole-number coordinates, so draw at four times
-            // the canvas size for quarter-pixel detail, then declare the canvas
-            // size so that viewers show it at its intended size.
-            const DETAIL: u32 = 4;
-            let (width, height) = (visual.width, visual.height);
-            let svg = map_marks::with_embedded_rasters(f64::from(DETAIL), || {
-                let mut svg = String::new();
-                {
-                    let area = SVGBackend::with_string(&mut svg, (width * DETAIL, height * DETAIL))
-                        .into_drawing_area();
-                    figure.draw_onto(&area, f64::from(DETAIL))?;
-                }
-                Ok(svg)
-            })?;
-            figure.check()?;
-            let drawn = format!(r#"width="{}" height="{}""#, width * DETAIL, height * DETAIL);
-            let svg = svg.replacen(&drawn, &format!(r#"width="{width}" height="{height}""#), 1);
+            let svg = svg_text(figure)?;
             std::fs::write(path, svg)
+                .with_context(|| format!("Could not write {}", path.display()))?;
+        }
+        ExportFormat::Pdf => {
+            let pdf = plot_pdf::from_svg(&svg_text(figure)?)?;
+            std::fs::write(path, pdf)
                 .with_context(|| format!("Could not write {}", path.display()))?;
         }
     }
@@ -3615,6 +3640,7 @@ mod tests {
         let visual = PlotVisual {
             width: 640,
             height: 400,
+            size_unit: Default::default(),
             dpi: 144,
             resize_preview: true,
             concise_dates: false,
@@ -3654,7 +3680,7 @@ mod tests {
         assert_ne!(ubuntu.pixels, high_dpi.pixels);
         let large = PlotVisual {
             width: 2400,
-            dpi: 240,
+            dpi: 400,
             ..visual
         };
         assert!(render_line(&both, &inside, &large, &settings.canvas, &[]).is_err());
@@ -3931,7 +3957,7 @@ mod tests {
         // Exports refuse settings the Visual section would reject.
         let huge = PlotVisual {
             width: 2400,
-            dpi: 240,
+            dpi: 400,
             ..settings.visual.clone()
         };
         let too_big = Figure {

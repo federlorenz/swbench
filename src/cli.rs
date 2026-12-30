@@ -27,7 +27,7 @@ fn attach_console() {}
 struct RenderOptions {
     /// Replaces each view's own PNG resolution.
     dpi: Option<u32>,
-    /// `render-all`'s format: PNG unless `--svg`.
+    /// `render-all`'s format: PNG unless `--svg` or `--pdf`.
     format: render::ExportFormat,
 }
 
@@ -59,6 +59,7 @@ impl RenderOptions {
                     options.dpi = Some(dpi);
                 }
                 "--svg" if several => options.format = render::ExportFormat::Svg,
+                "--pdf" if several => options.format = render::ExportFormat::Pdf,
                 "--png" if several => options.format = render::ExportFormat::Png,
                 other => bail!("Unknown option {other}"),
             }
@@ -380,7 +381,7 @@ pub fn run(args: &[String]) -> Result<()> {
             print!("{}", ingest::propose(Path::new(sample), timestamp, Vec::new(), None, ',')?);
             Ok(())
         }
-        _ => bail!("Usage: swbench [scan ROOT SCHEMA_PATH CACHE DOCUMENT [--verify-contents] | save-dataset DOCUMENT DATASET.swb | export DOCUMENT RAW_RECORDS.csv | apply-steps DATASET STEPS.json TABLE.csv|parquet | export-views DATASET.swb VIEWS.json | import-views DATASET VIEWS.json OUTPUT.swb | verify-dataset DATASET.swb | summary DATASET | render DATASET VIEW OUTPUT.png|svg [--dpi N] | render-all DATASET FOLDER [--svg] [--dpi N] | propose SAMPLE TIMESTAMP_HEADER | eval-prompts SET.toml FOLDER [--prompt full|bare|compact] | eval-score SET.toml FOLDER|--answers [REPORT.md] | models [download ID|all | remove ID | serve ID] | eval-run SET.toml FOLDER (--local ID | --model NAME (--url URL | --anthropic)) [--key-variable VAR] [--prompt STYLE] [--corrections N] [--timeout SECONDS] [--no-constrain] [--again] | eval-plan-prompts SET.toml FOLDER | eval-plan-run SET.toml FOLDER (model options as eval-run) [--make] | eval-plan-score SET.toml FOLDER [REPORT.md]]"),
+        _ => bail!("Usage: swbench [scan ROOT SCHEMA_PATH CACHE DOCUMENT [--verify-contents] | save-dataset DOCUMENT DATASET.swb | export DOCUMENT RAW_RECORDS.csv | apply-steps DATASET STEPS.json TABLE.csv|parquet | export-views DATASET.swb VIEWS.json | import-views DATASET VIEWS.json OUTPUT.swb | verify-dataset DATASET.swb | summary DATASET | render DATASET VIEW OUTPUT.png|svg|pdf [--dpi N] | render-all DATASET FOLDER [--svg|--pdf] [--dpi N] | propose SAMPLE TIMESTAMP_HEADER | eval-prompts SET.toml FOLDER [--prompt full|bare|compact] | eval-score SET.toml FOLDER|--answers [REPORT.md] | models [download ID|all | remove ID | serve ID] | eval-run SET.toml FOLDER (--local ID | --model NAME (--url URL | --anthropic)) [--key-variable VAR] [--prompt STYLE] [--corrections N] [--timeout SECONDS] [--no-constrain] [--again] | eval-plan-prompts SET.toml FOLDER | eval-plan-run SET.toml FOLDER (model options as eval-run) [--make] | eval-plan-score SET.toml FOLDER [REPORT.md]]"),
     }
 }
 

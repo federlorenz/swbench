@@ -33,10 +33,35 @@ fn family(font: PlotFont) -> Option<&'static str> {
     };
     loaded
         .get_or_init(|| match bundled {
-            Some(bytes) => register_font(name, FontStyle::Normal, bytes).is_ok(),
+            Some(bytes) => register(name, FontStyle::Normal, bytes),
             None => load_system_font(name),
         })
         .then_some(name)
+}
+
+/// A face registered for drawing: its family as drawn, style and data.
+type RegisteredFace = (&'static str, FontStyle, &'static [u8]);
+
+static REGISTERED: std::sync::Mutex<Vec<RegisteredFace>> = std::sync::Mutex::new(Vec::new());
+
+/// Give Plotters a face, and keep it for formats that hold their own fonts.
+fn register(name: &'static str, style: FontStyle, bytes: &'static [u8]) -> bool {
+    let registered = register_font(name, style, bytes).is_ok();
+    if registered {
+        REGISTERED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((name, style, bytes));
+    }
+    registered
+}
+
+/// Every face used so far.
+pub(super) fn registered() -> Vec<RegisteredFace> {
+    REGISTERED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 /// The family and style to draw text of a font, bold or italic: DejaVu Sans
@@ -69,7 +94,7 @@ pub fn render_face(font: PlotFont, bold: bool, italic: bool) -> Result<(&'static
                 _ => &include_bytes!("../../assets/fonts/DejaVuSans-BoldOblique.ttf")[..],
             });
         let available = match bundled {
-            Some(bytes) => register_font(family, style, bytes).is_ok(),
+            Some(bytes) => register(family, style, bytes),
             None => load_system_face(family, style, bold, italic),
         };
         loaded.push((family, bold, italic, available));
@@ -79,7 +104,7 @@ pub fn render_face(font: PlotFont, bold: bool, italic: bool) -> Result<(&'static
 }
 
 /// Register a system font's bold or italic face for its family.
-fn load_system_face(name: &str, style: FontStyle, bold: bool, italic: bool) -> bool {
+fn load_system_face(name: &'static str, style: FontStyle, bold: bool, italic: bool) -> bool {
     system_paths(name).into_iter().any(|path| {
         let Ok(mut bytes) = fs::read(path) else {
             return false;
@@ -105,7 +130,7 @@ fn load_system_face(name: &str, style: FontStyle, bold: bool, italic: bool) -> b
                 bytes.swap(12 + offset, start + offset);
             }
         }
-        register_font(name, style, Box::leak(bytes.into_boxed_slice())).is_ok()
+        register(name, style, Box::leak(bytes.into_boxed_slice()))
     })
 }
 
@@ -119,7 +144,7 @@ fn family_named(face: &Face<'_>, name: &str) -> bool {
     })
 }
 
-fn load_system_font(name: &str) -> bool {
+fn load_system_font(name: &'static str) -> bool {
     system_paths(name).into_iter().any(|path| {
         let Ok(mut bytes) = fs::read(path) else {
             return false;
@@ -140,7 +165,7 @@ fn load_system_font(name: &str) -> bool {
         }
         // Plotters retains a static reference. At most one file per family is
         // registered thanks to the OnceLock above.
-        register_font(name, FontStyle::Normal, Box::leak(bytes.into_boxed_slice())).is_ok()
+        register(name, FontStyle::Normal, Box::leak(bytes.into_boxed_slice()))
     })
 }
 
