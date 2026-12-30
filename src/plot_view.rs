@@ -1783,6 +1783,29 @@ pub struct PlotPanel {
     /// with None for a blank cell. Empty for sorted order and own titles.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub order: Vec<Option<PanelRef>>,
+    /// Lay the panels out in rows and columns by their variables, or None to
+    /// place them one after another. With a grid, `columns` and `order` are
+    /// not used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid: Option<PanelGrid>,
+}
+
+/// Panels in rows and columns: some panel variables run down, the others
+/// across. Each combination has its place, empty when it has no data.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct PanelGrid {
+    /// The panel variables whose values each get a row, such as `arm`. The
+    /// other panel variables' values each get a column.
+    pub down: Vec<String>,
+    /// The columns from left to right, by the values of the variables that
+    /// run across. Empty for sorted order and own titles.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub column_order: Vec<Option<PanelRef>>,
+    /// The rows from top to bottom, by the values of the variables that run
+    /// down. Empty for sorted order and own titles.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub row_order: Vec<Option<PanelRef>>,
 }
 
 /// A panel in a designed order: by its grouping values, with a title of
@@ -1929,6 +1952,14 @@ impl PlotSettings {
             .variables
             .iter()
             .filter(|field| self.panel.enabled && self.groups.contains(*field))
+    }
+
+    /// The panels' rows and columns, where some panel variable runs down.
+    pub fn panel_grid(&self) -> Option<&PanelGrid> {
+        self.panel.grid.as_ref().filter(|grid| {
+            self.panel_variables()
+                .any(|field| grid.down.contains(field))
+        })
     }
 }
 
@@ -2342,6 +2373,7 @@ mod tests {
             variables: vec!["room".into()],
             columns: Some(3),
             order: vec![by_value(3), None, titled],
+            grid: None,
         };
         assert_eq!(panel.title_for(&panels[0]), Some("Kitchen"));
         assert_eq!(panel.title_for(&panels[1]), None);

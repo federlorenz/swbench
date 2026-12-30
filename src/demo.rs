@@ -344,6 +344,7 @@ pub fn views() -> Result<Vec<(&'static str, TableHistory)>> {
                         variables: vec!["site".into()],
                         columns: Some(1),
                         order: Vec::new(),
+                        grid: None,
                     },
                 }),
             ])?,

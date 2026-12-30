@@ -17,9 +17,9 @@ use crate::{
         heatmap_axis, interval_of, numerical, AnswerSeparator, BarOrder, BarStatistic, BarStyle,
         ErrorBand, ErrorBars, EventSettings, EventSource, HistogramBasis, HistogramLayout,
         HistogramScale, HistogramView, LegendPosition, LineStyle, MapMarks, NoEffect, PairSummary,
-        PlotAxes, PlotComponents, PlotEdit, PlotGeneral, PlotLegend, PlotReferences, PlotSettings,
-        PlotType, PlotVisual, ReferenceAxis, ReferenceLine, RowOrder, RowShare, ScatterFit,
-        ScatterMarks, ScatterView, SizeUnit,
+        PanelGrid, PlotAxes, PlotComponents, PlotEdit, PlotGeneral, PlotLegend, PlotPanel,
+        PlotReferences, PlotSettings, PlotType, PlotVisual, ReferenceAxis, ReferenceLine, RowOrder,
+        RowShare, ScatterFit, ScatterMarks, ScatterView, SizeUnit,
     },
     table_view::{Percentile, TableEdit},
 };
@@ -2326,6 +2326,73 @@ fn column_picker_popup(
         });
 }
 
+/// Whether the panels fill rows in turn or lie in rows and columns by their
+/// variables, and which of these run down.
+fn panel_grid_controls(ui: &mut egui::Ui, panel: &mut PlotPanel) {
+    if !panel.enabled || panel.variables.is_empty() {
+        return;
+    }
+    let mut rows = panel.grid.is_some();
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Arrange");
+        ui.radio_value(&mut rows, false, "One after another")
+            .on_hover_text("Each combination has a panel with its own title, row after row");
+        ui.radio_value(&mut rows, true, "Rows and columns")
+            .on_hover_text(
+                "A column of panels for each value of some variables and a row for each value of \
+                 the others, with titles along the top and the right. A combination without \
+                 data keeps an empty panel.",
+            );
+    });
+    if !rows {
+        panel.grid = None;
+        return;
+    }
+    // The last variable runs down until others are chosen.
+    let variables = &panel.variables;
+    let grid = panel.grid.get_or_insert_with(|| PanelGrid {
+        down: variables.last().cloned().into_iter().collect(),
+        ..PanelGrid::default()
+    });
+    let before = grid.down.clone();
+    grid.down.retain(|field| variables.contains(field));
+    if grid.down.is_empty() {
+        grid.down.extend(variables.last().cloned());
+    }
+    egui::Grid::new("panel_grid_directions")
+        .num_columns(2)
+        .show(ui, |ui| {
+            for field in variables {
+                let mut down = grid.down.contains(field);
+                ui.add(egui::Label::new(heading(field)).truncate())
+                    .on_hover_text(field);
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut down, false, "Across");
+                    ui.radio_value(&mut down, true, "Down");
+                });
+                ui.end_row();
+                if down != grid.down.contains(field) {
+                    if down {
+                        grid.down.push(field.clone());
+                    } else {
+                        grid.down.retain(|known| known != field);
+                    }
+                }
+            }
+        });
+    // At least one runs down: in one row, the panels would lie one after
+    // another. Orders name the columns and rows of other directions.
+    if grid.down.is_empty() {
+        grid.down.clone_from(&before);
+    }
+    grid.down
+        .sort_by_key(|field| variables.iter().position(|known| known == field));
+    if grid.down != before {
+        grid.column_order.clear();
+        grid.row_order.clear();
+    }
+}
+
 fn multi_picker<Selection>(
     ui: &mut egui::Ui,
     picks: &mut Picks<'_>,
@@ -2816,20 +2883,24 @@ impl Desktop {
                                 &mut panel.variables,
                             );
                         });
+                        panel_grid_controls(ui, panel);
                         let applied = &controls.applied.panel;
                         // The window designs the panels on screen, so it waits
                         // for the panel variables to be applied.
                         let unapplied = panel.enabled != applied.enabled
-                            || panel.variables != applied.variables;
+                            || panel.variables != applied.variables
+                            || panel.grid != applied.grid;
                         let design = ui
                             .add_enabled(
-                                !unapplied && panel_titles.len() >= 2,
+                                !unapplied && panel_titles.count() >= 2,
                                 egui::Button::new("Design panels…"),
                             )
-                            .on_hover_text(
+                            .on_hover_text(if applied.grid.is_some() {
+                                "Choose the order of the columns and rows, and their titles"
+                            } else {
                                 "Choose the number of columns and the order the panels fill \
-                                 them, with blank cells where wanted",
-                            )
+                                     them, with blank cells where wanted"
+                            })
                             .on_disabled_hover_text(if unapplied {
                                 "Apply the panel variables first"
                             } else {
@@ -2842,21 +2913,23 @@ impl Desktop {
                                 panel_space,
                             ));
                         }
-                        ui.weak(format!(
-                            "Layout: {}, {}.",
-                            applied.columns.map_or_else(
-                                || "automatic columns".to_owned(),
-                                |columns| format!(
-                                    "{columns} column{}",
-                                    if columns == 1 { "" } else { "s" }
-                                )
-                            ),
-                            if applied.order.is_empty() {
-                                "sorted order"
-                            } else {
-                                "designed order"
-                            }
-                        ));
+                        if panel.grid.is_none() {
+                            ui.weak(format!(
+                                "Layout: {}, {}.",
+                                applied.columns.map_or_else(
+                                    || "automatic columns".to_owned(),
+                                    |columns| format!(
+                                        "{columns} column{}",
+                                        if columns == 1 { "" } else { "s" }
+                                    )
+                                ),
+                                if applied.order.is_empty() {
+                                    "sorted order"
+                                } else {
+                                    "designed order"
+                                }
+                            ));
+                        }
                         let valid = !panel.variables.is_empty();
                         ui.add_enabled(
                             (!panel.enabled || valid) && *panel != controls.applied.panel,
@@ -2868,6 +2941,10 @@ impl Desktop {
                             // designed order does not name.
                             if panel.variables != controls.applied.panel.variables {
                                 panel.order.clear();
+                                if let Some(grid) = &mut panel.grid {
+                                    grid.column_order.clear();
+                                    grid.row_order.clear();
+                                }
                             }
                             PlotEdit::Panel {
                                 settings: panel.clone(),

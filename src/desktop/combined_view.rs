@@ -2384,6 +2384,7 @@ mod tests {
                     variables: vec!["identifier".into()],
                     columns: None,
                     order: Vec::new(),
+                    grid: None,
                 },
             },
         })?;

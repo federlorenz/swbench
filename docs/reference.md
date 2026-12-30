@@ -749,6 +749,31 @@ demo's views or how plots are drawn, draw them again with
    title, and keeps them together in its place. A panel keeps its title
    and place when a filter leaves it the only one, and a lone heatmap shows
    a title typed for it.
+   **Arrange** chooses between panels **One after another**, as above, and
+   in **Rows and columns**, where each panel variable runs **Across** or
+   **Down** (at first the last one runs down, and at least one always does).
+   Each value of the variables across, or each combination of their values
+   that occurs, gets a column, and each of those down a row. Every row and
+   column has a panel: a combination without data has an empty one, with its
+   axes, gridlines and reference lines. The titles are written once, along
+   the top and, reading down, the right, all of one size each way: smaller
+   where the longest does not fit its panel. Each axis title is written once
+   too, centred on the panels, and tick labels only along the left and the
+   bottom, except group sizes and the labels they belong to, which are each
+   panel's own. Every panel's plotting box has the same size. Where labels at
+   the ends of neighbouring columns would meet, the columns move apart, and
+   a label that would still cover another is left out. With **Share X range**
+   cleared, each column fits its own readings, and with **Share Y range**
+   cleared, each row, so the labels along the edges hold for every panel; a
+   timeline's rows are those of the readings in each row of panels. A map
+   without both shared keeps labels on every panel, as each panel then has
+   its own true proportions. A heatmap has a panel for each of its groups, so
+   grouping columns that are no panel variables run across, as do several
+   measurements. **Design panels…** then shows the columns and the rows, each
+   to put in order and give titles, without blank cells or a number of
+   columns. The steps keep this as `grid` in the panel settings: `down`, and
+   `column_order` and `row_order` where designed. Rows and columns that do
+   not fit the canvas say so.
    Applying other panel variables clears the order. Fixed columns that leave
    panels too small for the canvas say so; more columns than cells give one
    per cell.

@@ -1355,7 +1355,16 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
         .cloned()
         .collect();
     columns("Grouped by", &groups);
-    columns("Panels by", &panels);
+    match plot.panel_grid() {
+        Some(grid) => {
+            let (down, across): (Vec<String>, Vec<String>) = panels
+                .into_iter()
+                .partition(|field| grid.down.contains(field));
+            columns("Panels across by", &across);
+            columns("Panels down by", &down);
+        }
+        None => columns("Panels by", &panels),
+    }
     if let Some(unit) = general.unit() {
         let unit = listed(std::slice::from_ref(unit));
         lines.push(match general.counts_rows() {
@@ -1698,4 +1707,36 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
         lines.push(text);
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plot_view::{PanelGrid, PlotPanel};
+
+    #[test]
+    fn a_grid_of_panels_says_what_runs_each_way() {
+        let mut plot = PlotSettings {
+            groups: ["arm", "season"].map(str::to_owned).into(),
+            panel: PlotPanel {
+                enabled: true,
+                variables: vec!["arm".into(), "season".into()],
+                ..PlotPanel::default()
+            },
+            ..PlotSettings::default()
+        };
+        let lines = plot_lines(&plot, [false; 2]);
+        assert!(
+            lines.iter().any(|line| line == "Panels by: arm, season"),
+            "{lines:?}"
+        );
+        plot.panel.grid = Some(PanelGrid {
+            down: vec!["arm".into()],
+            ..PanelGrid::default()
+        });
+        let lines = plot_lines(&plot, [false; 2]);
+        for wanted in ["Panels across by: season", "Panels down by: arm"] {
+            assert!(lines.iter().any(|line| line == wanted), "{lines:?}");
+        }
+    }
 }

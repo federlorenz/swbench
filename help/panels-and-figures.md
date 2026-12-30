@@ -19,9 +19,20 @@ Each combination of the chosen columns gets its own titled panel. The remaining 
 - Panels share axis ranges by default, so they compare at a glance. Clear **Share X range** or **Share Y range** under **Axes** to fit each panel to its own readings.
 - **Design panels…** (with at least two panels on screen) sets the grid: **Columns** automatic or fixed, the order the panels fill it (drag a card, or use ◀ ▶), a title of each panel's own, and blank cells to line up rows.
 - An outside legend lists every group; an inside legend lists those in its own panel.
+- To compare two variables at once, set **Arrange** to **Rows and columns**: see below.
 - Every plot type can have panels; a heatmap gets a panel for each group anyway, as cells would cover each other.
 
 The demo's panel view groups by site and panels by site, with one column, so the two sites sit one above the other on the same axes.
+
+### Rows and columns
+
+With two or more panel variables, set **Arrange** to **Rows and columns** and choose for each whether it runs **Across** or **Down**: such as the season across and the study arm down. Each season then has a column and each arm a row, so you compare seasons along a row and arms down a column.
+
+- The titles are along the top and the right, and each axis title is written once. Tick labels are along the left and the bottom only, unless group sizes are shown, which are each panel's own.
+- A combination without data keeps an empty panel, so a gap in the study shows as a gap.
+- Clearing **Share X range** gives each column its own range, and clearing **Share Y range** each row its own.
+- **Design panels…** then sets the order of the columns and of the rows, and a title for each.
+- With several variables across or down, each combination of their values that occurs has a column or row.
 
 ## Combined figures
 

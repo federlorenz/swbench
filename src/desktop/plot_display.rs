@@ -3,7 +3,8 @@ use super::{
     exports::{saved_message, RecordJob, Recorded},
     plot_render::{
         combined::prepare_view_plot, export, render_bitmap, series_colors, DrawnTicks,
-        ExportFormat, Figure, LayoutSpace, MapWindow, PanelLayout, PreparedPlot, SeriesColors,
+        ExportFormat, Figure, LayoutSpace, MapWindow, PanelKeys, PanelLayout, PreparedPlot,
+        SeriesColors,
     },
     shared_plots::PlotData,
     Desktop,
@@ -52,6 +53,7 @@ struct Appearance {
     panel_variables: Vec<String>,
     panel_columns: Option<u32>,
     panel_order: Vec<Option<crate::plot_view::PanelRef>>,
+    panel_grid: Option<crate::plot_view::PanelGrid>,
     components: PlotComponents,
     axes: PlotAxes,
     references: PlotReferences,
@@ -76,6 +78,7 @@ impl Appearance {
             panel_layout: PanelLayout {
                 columns: self.panel_columns,
                 order: &self.panel_order,
+                rows_by: self.panel_grid.as_ref(),
                 space,
                 ticks,
                 map_window,
@@ -354,9 +357,6 @@ impl PlotDisplay {
         self.export = Some(Export { path, result });
     }
 
-    /// The titles of the panels `view`'s plot shows, in sorted order, for
-    /// designing their layout; empty while it has fewer than two or is not
-    /// prepared.
     /// The room the shown plot's panels were laid out in, if it is `view`'s.
     pub(super) fn panel_space(&self, view: u64) -> Option<LayoutSpace> {
         self.panel_space
@@ -379,12 +379,16 @@ impl PlotDisplay {
         }
     }
 
-    pub(super) fn panel_keys(&self, view: u64) -> Vec<crate::plot_view::PanelKey> {
+    /// What `view`'s shown panels are known by, for designing their layout;
+    /// none while it is not prepared.
+    pub(super) fn panel_keys(&self, view: u64) -> PanelKeys {
         match (&self.key, &self.data) {
-            (Some(key), Some(data)) if key.view == view => {
-                super::plot_render::panel_keys(data, &self.appearance.panel_variables)
-            }
-            _ => Vec::new(),
+            (Some(key), Some(data)) if key.view == view => super::plot_render::panel_keys(
+                data,
+                &self.appearance.panel_variables,
+                self.appearance.panel_grid.as_ref(),
+            ),
+            _ => PanelKeys::InOrder(Vec::new()),
         }
     }
 
@@ -496,6 +500,7 @@ impl PlotDisplay {
             panel_variables: settings.panel_variables().cloned().collect(),
             panel_columns: settings.panel.columns,
             panel_order: settings.panel.order.clone(),
+            panel_grid: settings.panel_grid().cloned(),
             components: settings.components.clone(),
             axes: settings.axes.clone(),
             references: settings.references.clone(),

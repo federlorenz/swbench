@@ -86,7 +86,7 @@ fn counts_and_shares_are_what_the_reference_works_out() -> Result<()> {
         let plot = PreparedPlot::new(series, settings.general.clone(), Vec::new());
         let panel: Vec<String> = wanted.panel.iter().map(field).collect();
         let panels = plot_panels(&plot, &panel);
-        let geometry = plot.geometry(&settings.components, &panels, &panel, false)?;
+        let geometry = plot.geometry(&settings.components, &panels, &panel, &[], false)?;
         let XAxis::Categories(names) = &geometry.x_axis else {
             panic!("{name}: categories")
         };
@@ -155,7 +155,7 @@ fn counts_and_shares_are_what_the_reference_works_out() -> Result<()> {
 /// and why they do not stack.
 fn stacked(plot: &PreparedPlot, components: &PlotComponents) -> Result<Stacked> {
     let panels = plot_panels(plot, &[]);
-    let geometry = plot.geometry(components, &panels, &[], false)?;
+    let geometry = plot.geometry(components, &panels, &[], &[], false)?;
     let XAxis::Categories(names) = &geometry.x_axis else {
         panic!("categories")
     };
@@ -257,7 +257,7 @@ fn bars_of_rows_stack_only_where_a_whole_is_shared() -> Result<()> {
     assert_eq!(bars[0], [of("dry", 0.0, 75.0), of("wet", 0.0, 25.0)]);
     shares.components.show_counts = true;
     let panels = plot_panels(&plot, &[]);
-    let shown = plot.geometry(&shares.components, &panels, &[], false)?;
+    let shown = plot.geometry(&shares.components, &panels, &[], &[], false)?;
     assert_eq!(
         shown.count_label(0, &[0, 1]).as_deref(),
         Some("n = 3/4, 1/2")

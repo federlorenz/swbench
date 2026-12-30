@@ -115,7 +115,7 @@ fn density_cells_hold_what_numpy_counts() -> Result<()> {
         assert_eq!(panels.len(), wanted.counts.len(), "{name}");
         for log_density in [false, true] {
             settings.components.log_density = log_density;
-            let geometry = plot.geometry(&settings.components, &panels, &panel, false)?;
+            let geometry = plot.geometry(&settings.components, &panels, &panel, &[], false)?;
             let mut range = (f64::INFINITY, f64::NEG_INFINITY);
             for shown in &panels {
                 let title = shown.title.clone().unwrap_or_default();
@@ -175,7 +175,7 @@ fn coloured_points_keep_their_values_and_are_mixed() -> Result<()> {
             (wanted.log_x, wanted.log_y),
         )?;
         let panels = plot_panels(&plot, &[]);
-        let geometry = plot.geometry(&settings.components, &panels, &[], false)?;
+        let geometry = plot.geometry(&settings.components, &panels, &[], &[], false)?;
         let index = plot
             .series
             .iter()
@@ -243,7 +243,7 @@ fn a_fit_is_of_the_points_however_they_are_shown() -> Result<()> {
     let fitted = |settings: &PlotSettings| -> Result<_> {
         let plot = prepared(temp.path(), &revision, settings, (false, false))?;
         let panels = plot_panels(&plot, &[]);
-        let geometry = plot.geometry(&settings.components, &panels, &[], false)?;
+        let geometry = plot.geometry(&settings.components, &panels, &[], &[], false)?;
         let scatter = points(&geometry.marks[0]);
         Ok((
             format!("{:?} {:?}", scatter.fit, scatter.errors),
@@ -347,7 +347,7 @@ fn a_scatter_plot_is_coloured_by_numbers_or_times() -> Result<()> {
     settings.general.point_color = vec!["timestamp".into()];
     let plot = prepared(temp.path(), &revision, &settings, (false, false))?;
     let panels = plot_panels(&plot, &[]);
-    let error = plot.geometry(&settings.components, &panels, &[], false);
+    let error = plot.geometry(&settings.components, &panels, &[], &[], false);
     let error = error
         .err()
         .map(|error| error.to_string())
