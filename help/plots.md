@@ -56,7 +56,7 @@ Long logs draw quickly: each line keeps only the readings that change what a pix
 - **All text** sets the font and colour every other text starts from.
 - **X axis** and **Y axis** set the axis titles (empty for the automatic title), ticks, number format and date format (`%H:%M`, `%d %b`).
 - **All series** sets the palette (**Default**, **Okabe–Ito** for colour vision deficiency, **Greyscale**, **Viridis**) and the line width, marker, marker size and opacity every series starts from; **Each series** sets one series' colour, line, marker and legend name. Scatter plots and maps' points take markers; lines and maps' tracks take widths.
-- **Heatmap cells** sets the colour map of heatmaps and maps coloured by value, and **Colour bar** its bar.
+- **Heatmap cells** sets the colour map of heatmaps, and of maps and scatter plots coloured by value, and **Colour bar** its bar.
 - Typed text takes `\n` for a new line and `²` for a character by its code, so `PM₂.₅` gives PM₂.₅.
 
 ### Style presets

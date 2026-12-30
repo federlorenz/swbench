@@ -487,6 +487,7 @@ fn calculations_on_measurements_give_a_value_per_reading() -> anyhow::Result<()>
             answer_separator: Default::default(),
             no_answer: false,
             color: Vec::new(),
+            point_color: Vec::new(),
         },
         ..PlotSettings::default()
     };

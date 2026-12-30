@@ -340,15 +340,27 @@ fn legend_key(settings: &PlotSettings) -> LegendKey {
 }
 
 /// Whether a part shows a colour bar in place of legend entries: a heatmap,
-/// or a map coloured by value or in grid cells.
+/// or a map or scatter plot coloured by value or in cells.
 fn colored_by_value(settings: &PlotSettings) -> bool {
     match settings.general.plot_type {
         PlotType::Heatmap => true,
         PlotType::Map => {
             !settings.general.color.is_empty() || settings.components.map_marks == MapMarks::Grid
         }
+        PlotType::Scatter => {
+            settings.general.point_color().is_some()
+                || settings.components.shows_density(PlotType::Scatter)
+        }
         _ => false,
     }
+}
+
+/// Whether a part is of a type that can share its axes with others.
+fn part_overlays(part: &PreparedPart) -> bool {
+    matches!(
+        part.settings.general.plot_type,
+        PlotType::Line | PlotType::Scatter
+    )
 }
 
 /// The figure legend's entries: each group once, in part order. Overlaid,
@@ -926,6 +938,16 @@ fn draw_overlay<DB: DrawingBackend>(
         "Horizontal bars cannot share one set of axes with other plots. Clear Horizontal in \
          their views, or choose Grid under Options."
     );
+    if let Some((_, title)) = parts
+        .iter()
+        .zip(titles)
+        .find(|(part, _)| colored_by_value(&part.settings) && part_overlays(part))
+    {
+        anyhow::bail!(
+            "“{title}” is coloured by value, which needs a colour bar of its own. Choose Grid \
+             under Options."
+        );
+    }
     let plan = overlay_plan(&axes, settings.options.different_x).map_err(|issue| {
         anyhow!("These plots cannot share one set of axes. {issue} Or choose Grid under Options.")
     })?;
@@ -1210,6 +1232,14 @@ mod tests {
                 skip_nonpositive: false,
             },
         };
+        let mut colored = part("By time", PlotType::Scatter, temperature, pm, &[]);
+        let Some(TableEdit::Plot {
+            edit: PlotEdit::General { settings },
+        }) = colored.steps.last_mut()
+        else {
+            panic!("the part's columns");
+        };
+        settings.point_color = vec!["timestamp".into()];
         let figures = [
             (
                 "two-units",
@@ -1229,6 +1259,13 @@ mod tests {
                         &format!("{pm}_mean"),
                         std::slice::from_ref(&hourly),
                     ),
+                ],
+            ),
+            (
+                "coloured",
+                vec![
+                    part("Readings", PlotType::Scatter, temperature, pm, &[]),
+                    colored,
                 ],
             ),
             (
@@ -1284,7 +1321,24 @@ mod tests {
                 let titles: Vec<String> = parts.iter().map(|part| part.title.clone()).collect();
                 let outcome = draw_overlay(&area, &settings, &ready, &titles, &colors, 1.0);
                 drop(area);
-                if name == "not-overlaid" {
+                if name == "coloured" {
+                    // In a grid, its colour bar stands beside it.
+                    let error = outcome.unwrap_err().to_string();
+                    assert!(error.contains("needs a colour bar of its own"), "{error}");
+                    let mut settings = settings.clone();
+                    settings.options.mode = FigureMode::Grid;
+                    let drawn = super::super::render_bitmap(
+                        &CombinedFigure {
+                            settings: &settings,
+                            cells: &cells,
+                            space: None,
+                            problems: None,
+                        },
+                        96.0,
+                    )?;
+                    let yellow = |pixel: &&super::super::Rgb| pixel.r() > 240 && pixel.b() < 60;
+                    assert!(drawn.pixels.iter().filter(yellow).count() > 50);
+                } else if name == "not-overlaid" {
                     let error = outcome.unwrap_err().to_string();
                     assert!(error.contains("histogram"), "{error}");
                 } else if name == "points-and-line" {

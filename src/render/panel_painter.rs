@@ -8,13 +8,12 @@ use super::{
     band_polygons, draw_error_bar, draw_label, draw_line_chunk, draw_styled_segment, envelope,
     share_above, share_at_or_below, stacked_opacity,
     styled::{self, draw_marker, draw_point, faded, opaque, rgba, Stroke, TextStyles},
-    thin_to_columns, Bar, CellGrid, Geometry, Marks, PreparedSeries, Scatter, SeriesMark, Window,
-    XAxis,
+    thin_to_columns, Bar, CellGrid, ColoredMark, Geometry, Marks, PreparedSeries, Scatter,
+    SeriesMark, Window, XAxis,
 };
 use crate::render::{plot_legend, plot_marks::BoxStats, plot_text};
 use crate::{
     colormap::Colormap,
-    line_plot::SeriesData,
     plot_style::{unescape, Dash, LineLook, Over, PlotStyle},
     plot_view::{
         HistogramLayout, HistogramView, LegendPosition, LineStyle, PlotAxes, PlotComponents,
@@ -91,7 +90,7 @@ fn draw_error(error: impl std::fmt::Display) -> anyhow::Error {
 }
 
 impl<DB: DrawingBackend> PanelPainter<'_, DB> {
-    fn px(&self, pixels: u32) -> i32 {
+    pub(super) fn px(&self, pixels: u32) -> i32 {
         (f64::from(pixels) * self.pixel_scale).round() as i32
     }
 
@@ -299,6 +298,13 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
             ..
         } = self;
         let px = |pixels: u32| self.px(pixels);
+        if let Some(cells) = &scatter.density {
+            return self.density(cells, mark);
+        }
+        // Drawn for the whole panel by `colored_scatter`.
+        if scatter.colored.is_some() {
+            return Ok(());
+        }
         let color = mark.color;
         // One marker per screen position. Opaque markers at
         // one position look the same however many there are,
@@ -312,11 +318,7 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
         let clip = !window.covers(geometry.extents[index]);
         let mut order = Vec::new();
         let mut counts = std::collections::HashMap::new();
-        let points = match (&scatter.moved, &line.data) {
-            (Some(moved), _) => Some(moved.as_slice()),
-            (None, SeriesData::Points(points)) => Some(points.as_slice()),
-            _ => None,
-        };
+        let points = scatter.moved.as_deref().or_else(|| line.data.points());
         if let Some(points) = points {
             for (count, &(x, y)) in points.iter().enumerate() {
                 if count % 8192 == 0 {
@@ -343,6 +345,51 @@ impl<DB: DrawingBackend> PanelPainter<'_, DB> {
                 stacked_opacity(opacity, counts[&point])
             };
             draw_marker(area, point, radius, mark.marker, color.mix(alpha))?;
+        }
+        Ok(())
+    }
+
+    /// A panel's scatter points in the colours of their values, each with its
+    /// series' marker: one at each screen position, the last there.
+    pub fn colored_scatter(&self, points: &[ColoredMark], marks: &[SeriesMark]) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        let mut shown = Vec::new();
+        for (count, point) in points.iter().enumerate().rev() {
+            if count % 8192 == 0 {
+                records::check_cancelled()?;
+            }
+            if self.window.contains(point.at) {
+                let at = (self.to_pixel)(point.at.0, point.at.1);
+                if seen.insert(at) {
+                    shown.push((at, point));
+                }
+            }
+        }
+        for (count, (at, point)) in shown.into_iter().rev().enumerate() {
+            if count % 8192 == 0 {
+                records::check_cancelled()?;
+            }
+            self.colored_marker(at, point.value, &marks[point.series])?;
+        }
+        Ok(())
+    }
+
+    /// Density cells, in the colour of how many points each holds.
+    fn density(&self, cells: &[([f64; 4], f64)], mark: &SeriesMark) -> Result<()> {
+        for (count, &([left, bottom, right, top], points)) in cells.iter().enumerate() {
+            if count % 8192 == 0 {
+                records::check_cancelled()?;
+            }
+            let Some([a, b]) = self.window.rectangle((left, top), (right, bottom)) else {
+                continue;
+            };
+            let corners = [(self.to_pixel)(a.0, a.1), (self.to_pixel)(b.0, b.1)];
+            self.area
+                .draw(&Rectangle::new(
+                    corners,
+                    self.colored(points, 1.0, mark).filled(),
+                ))
+                .map_err(draw_error)?;
         }
         Ok(())
     }

@@ -1332,6 +1332,10 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
     if plot_type == PlotType::Map {
         columns("Coloured by", &general.color);
     }
+    if !plot.components.shows_density(plot_type) {
+        let colour: Vec<String> = general.point_color().cloned().into_iter().collect();
+        columns("Coloured by", &colour);
+    }
     let interval: Vec<String> = general.interval().cloned().collect();
     columns("Interval from and to", &interval);
     let panels: Vec<String> = plot.panel_variables().cloned().collect();
@@ -1523,6 +1527,17 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
                         .into(),
                 );
             }
+            if components.shows_density(plot_type) {
+                lines.push(format!(
+                    "Shown as density: how many points fall in each of {cells} × {cells} cells \
+                     over their range{}",
+                    match components.log_density {
+                        true => ", on a log colour scale",
+                        false => "",
+                    },
+                    cells = components.density_cells
+                ));
+            }
             if components.fit != ScatterFit::None {
                 lines.push(format!(
                     "Line fitted: {}",
@@ -1579,7 +1594,9 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
         let hidden: Vec<_> = components.hidden_categories.iter().cloned().collect();
         lines.push(format!("Categories hidden: {}", hidden.join(", ")));
     }
-    let coloured = matches!(plot_type, PlotType::Heatmap | PlotType::Map);
+    let coloured = matches!(plot_type, PlotType::Heatmap | PlotType::Map)
+        || plot.general.point_color().is_some()
+        || components.shows_density(plot_type);
     let turned = components.lies_horizontal(plot_type);
     for (name, min, max, log, shown) in [
         (

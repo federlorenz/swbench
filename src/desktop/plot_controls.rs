@@ -18,8 +18,8 @@ use crate::{
         ErrorBand, ErrorBars, EventSettings, EventSource, HistogramBasis, HistogramLayout,
         HistogramScale, HistogramView, LegendPosition, LineStyle, MapMarks, NoEffect, PairSummary,
         PlotAxes, PlotComponents, PlotEdit, PlotGeneral, PlotLegend, PlotReferences, PlotSettings,
-        PlotType, PlotVisual, ReferenceAxis, ReferenceLine, RowShare, ScatterFit, ScatterView,
-        SizeUnit,
+        PlotType, PlotVisual, ReferenceAxis, ReferenceLine, RowShare, ScatterFit, ScatterMarks,
+        ScatterView, SizeUnit,
     },
     table_view::{Percentile, TableEdit},
 };
@@ -549,6 +549,27 @@ impl Controls {
             columns.matching(numerical),
             &mut self.draft.general.y,
         );
+        if plot_type == PlotType::Scatter {
+            optional_picker(
+                ui,
+                picks,
+                "Colour by",
+                "Group",
+                columns.matching(|kind| numerical(kind) || kind == FieldKind::Timestamp),
+                &mut self.draft.general.point_color,
+            );
+            if !self.draft.general.point_color.is_empty() {
+                ui.weak(
+                    "Each point takes the colour of its number or time, or grey without \
+                     one. Points are drawn in a mixed order, so that neither high nor late \
+                     values cover the others. Groups then have no colours of their own: \
+                     show them as panels to tell them apart.",
+                );
+                if self.applied.components.shows_density(plot_type) {
+                    ui.weak("Not shown while Components is set to density cells.");
+                }
+            }
+        }
         if plot_type.takes_units() {
             optional_picker(
                 ui,
@@ -1564,10 +1585,30 @@ fn percentile_controls(ui: &mut egui::Ui, statistic: BarStatistic, percentile: &
     .on_hover_text("Interpolated linearly between readings, as quartiles are");
 }
 
+/// The typed ends of a colour scale.
+fn color_limits(ui: &mut egui::Ui, from: &mut String, to: &mut String) {
+    let width = (ui.available_width() - 70.0).max(80.0);
+    egui::Grid::new("color_limits")
+        .num_columns(2)
+        .show(ui, |ui| {
+            for (label, value) in [("Colour from", from), ("Colour to", to)] {
+                ui.label(label);
+                ui.add(
+                    egui::TextEdit::singleline(value)
+                        .hint_text("automatic")
+                        .desired_width(width),
+                );
+                ui.end_row();
+            }
+        });
+}
+
 fn components_controls(
     ui: &mut egui::Ui,
     plot_type: PlotType,
     components: &mut PlotComponents,
+    // Whether a scatter plot has a colour column.
+    colored: bool,
     tiles: &mut TileContext,
 ) {
     let number = |ui: &mut egui::Ui, label: &str, value: &mut u32, range, suffix: &str| {
@@ -1727,6 +1768,41 @@ fn components_controls(
                      bias ± 1.96 standard deviations.",
                 );
             }
+            choose(
+                ui,
+                "Marks",
+                &mut components.scatter_marks,
+                ScatterMarks::ALL,
+                ScatterMarks::label,
+            );
+            let density = components.scatter_marks == ScatterMarks::Density;
+            if density {
+                number(
+                    ui,
+                    "Cells across and up",
+                    &mut components.density_cells,
+                    PlotComponents::DENSITY_CELLS,
+                    "",
+                );
+                ui.checkbox(&mut components.log_density, "Log colour scale")
+                    .on_hover_text(
+                        "Tells sparse cells apart where a few cells hold most of the points",
+                    );
+                ui.weak(
+                    "Each cell's colour is how many points fall in it, of every group in the \
+                     panel, for plots with too many points to tell apart. Every panel has the \
+                     same cells, so their counts compare. Fits and errors are still worked \
+                     out from the points themselves.",
+                );
+            }
+            if density || colored {
+                color_limits(ui, &mut components.color_min, &mut components.color_max);
+                ui.weak(
+                    "The colour map is set under Style › Heatmap cells; values beyond typed \
+                     limits take the end colours.",
+                );
+            }
+            ui.separator();
             ui.checkbox(
                 &mut components.identity_line,
                 if agreement {
@@ -1880,23 +1956,7 @@ fn components_controls(
                 }
             }
             ui.checkbox(&mut components.map_scale_bar, "Scale bar and north arrow");
-            let width = (ui.available_width() - 70.0).max(80.0);
-            egui::Grid::new("map_color_limits")
-                .num_columns(2)
-                .show(ui, |ui| {
-                    for (label, value) in [
-                        ("Colour from", &mut components.color_min),
-                        ("Colour to", &mut components.color_max),
-                    ] {
-                        ui.label(label);
-                        ui.add(
-                            egui::TextEdit::singleline(value)
-                                .hint_text("automatic")
-                                .desired_width(width),
-                        );
-                        ui.end_row();
-                    }
-                });
+            color_limits(ui, &mut components.color_min, &mut components.color_max);
             ui.weak(
                 "With a colour column or a grid, the colour map is set under Style › \
                  Heatmap cells; values beyond typed limits take the end colours.",
@@ -1914,23 +1974,7 @@ fn components_controls(
             );
             percentile_controls(ui, components.cell_statistic, &mut components.percentile);
             ui.weak("The colour map is set under Style › Heatmap cells.");
-            let width = (ui.available_width() - 70.0).max(80.0);
-            egui::Grid::new("color_limits")
-                .num_columns(2)
-                .show(ui, |ui| {
-                    for (label, value) in [
-                        ("Colour from", &mut components.color_min),
-                        ("Colour to", &mut components.color_max),
-                    ] {
-                        ui.label(label);
-                        ui.add(
-                            egui::TextEdit::singleline(value)
-                                .hint_text("automatic")
-                                .desired_width(width),
-                        );
-                        ui.end_row();
-                    }
-                });
+            color_limits(ui, &mut components.color_min, &mut components.color_max);
             ui.weak(
                 "The scale spans every panel's cells; values beyond typed limits take the \
                  end colours.",
@@ -2678,7 +2722,8 @@ impl Desktop {
                         if controls.draft.general.counts_rows() {
                             row_controls(ui, components, &controls.draft.general);
                         } else {
-                            components_controls(ui, plot_type, components, &mut tiles);
+                            let colored = controls.applied.general.point_color().is_some();
+                            components_controls(ui, plot_type, components, colored, &mut tiles);
                         }
                         if let Some(problem) = &band_problem {
                             ui.colored_label(ui.visuals().warn_fg_color, problem);
@@ -2755,6 +2800,8 @@ impl Desktop {
                             bar_points: applied
                                 .components
                                 .draws_estimates(applied.general.plot_type),
+                            colored_points: applied.general.point_color().is_some()
+                                || applied.components.shows_density(applied.general.plot_type),
                             map_points: applied.general.plot_type == PlotType::Map
                                 && applied.components.map_marks == MapMarks::Points,
                             map_tracks: applied.general.plot_type == PlotType::Map

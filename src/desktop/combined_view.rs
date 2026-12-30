@@ -1484,6 +1484,13 @@ impl Desktop {
                                 .components
                                 .draws_estimates(settings.general.plot_type)
                         }),
+                        colored_points: components(&|part| {
+                            let settings = &part.settings;
+                            settings.general.point_color().is_some()
+                                || settings
+                                    .components
+                                    .shows_density(settings.general.plot_type)
+                        }),
                         map_points: components(&|part| {
                             part.settings.general.plot_type == PlotType::Map
                                 && part.settings.components.map_marks

@@ -277,6 +277,7 @@ mod tests {
                     answer_separator: Default::default(),
                     no_answer: false,
                     color: Vec::new(),
+                    point_color: Vec::new(),
                 },
             },
         }

@@ -2,8 +2,8 @@
 //! extent and the X axis, worked out from the prepared data before any
 //! layout. One function per plot type; `geometry` picks among them.
 use super::{
-    events, exceedance_curve, heatmap_names, union, Bar, Geometry, Marks, Nonpositive, Panel,
-    PreparedPlot, PreparedSeries, Scatter, XAxis,
+    events, exceedance_curve, heatmap_names, union, Bar, ColorScale, ColoredMark, Geometry, Marks,
+    Nonpositive, Panel, PreparedPlot, PreparedSeries, Scatter, XAxis,
 };
 use crate::render::plot_marks::{
     bin_edges, error_reach, estimate_decimals, histogram, normalise, spread_points,
@@ -32,7 +32,7 @@ pub fn geometry(
         PlotType::Paired => paired(plot, components, panels),
         PlotType::Events => event_traces(plot, components),
         PlotType::Line => lines(plot, components),
-        PlotType::Scatter => scatter(plot, components),
+        PlotType::Scatter => scatter(plot, components, panels),
         PlotType::Heatmap => heatmap(plot, components),
         PlotType::Histogram if components.histogram_view.is_curve() => {
             exceedance(plot, components.histogram_view == HistogramView::Ecdf)
@@ -66,6 +66,7 @@ impl Geometry {
             rows: Vec::new(),
             horizontal: false,
             cell_range: None,
+            color_scale: ColorScale::default(),
             single_readings: false,
             nonpositive: Nonpositive::default(),
             counts: Vec::new(),
@@ -500,18 +501,20 @@ fn lines(plot: &PreparedPlot, components: &PlotComponents) -> Result<Geometry> {
 }
 
 /// A scatter plot, or its Bland–Altman agreement view, with each group's
-/// fit and limits of agreement.
-fn scatter(plot: &PreparedPlot, components: &PlotComponents) -> Result<Geometry> {
+/// fit and limits of agreement. Points are coloured by group, by a column's
+/// values, or counted in density cells.
+fn scatter(plot: &PreparedPlot, components: &PlotComponents, panels: &[Panel]) -> Result<Geometry> {
     let series = &plot.series;
     let mut marks = Vec::with_capacity(series.len());
     let mut extents = Vec::with_capacity(series.len());
     let agreement_view = components.scatter_view == ScatterView::Agreement;
+    let density = components.shows_density(PlotType::Scatter);
+    let mut spans: Vec<super::Extent> = Vec::with_capacity(series.len());
+    let mut range = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut scale = ColorScale::default();
     for line in series {
         records::check_cancelled()?;
-        let raw = match &line.data {
-            SeriesData::Points(points) => points.as_slice(),
-            _ => &[],
-        };
+        let raw = line.data.points().unwrap_or_default();
         let moved: Option<Vec<_>> =
             agreement_view.then(|| raw.iter().copied().map(agreement_point).collect());
         let points = moved.as_deref().unwrap_or(raw);
@@ -533,16 +536,156 @@ fn scatter(plot: &PreparedPlot, components: &PlotComponents) -> Result<Geometry>
             let (low, high) = agreement.limits();
             y = (y.0.min(low), y.1.max(high));
         }
+        let colored = match &line.data {
+            SeriesData::Colored(colored) if !density => {
+                if colored.time {
+                    scale = ColorScale::Time;
+                }
+                for value in colored.values.iter().filter(|value| value.is_finite()) {
+                    range = (range.0.min(*value), range.1.max(*value));
+                }
+                Some(Vec::new())
+            }
+            _ => None,
+        };
+        spans.push((x, union(points.iter().map(|(_, y)| (*y, *y)))));
         extents.push((x, y));
         marks.push(Marks::Points(Scatter {
             moved,
+            colored,
+            density: density.then(Vec::new),
             fit,
             agreement,
             errors,
             x_span: x,
         }));
     }
-    Ok(Geometry::plain(XAxis::Numeric, marks, extents, false))
+    if let Some(column) = plot.general.point_color().filter(|_| !density) {
+        anyhow::ensure!(
+            range.0 <= range.1,
+            "No point has a value of {} to colour it by",
+            crate::table_view::heading(column)
+        );
+        for panel in panels {
+            let mixed = mixed_points(series, &marks, &panel.series);
+            if let Some(Marks::Points(scatter)) = panel.series.first().map(|&i| &mut marks[i]) {
+                scatter.colored = Some(mixed);
+            }
+        }
+    }
+    if density {
+        if components.log_density {
+            scale = ColorScale::Log;
+        }
+        // The same cells in every panel, so that their counts compare.
+        let across = union(spans.iter().map(|span| span.0));
+        let up = union(spans.iter().map(|span| span.1));
+        anyhow::ensure!(across.0 <= across.1, "No data to plot");
+        let count = components.density_cells as usize;
+        let edges = (
+            bin_edges(across.0, across.1, count),
+            bin_edges(up.0, up.1, count),
+        );
+        for panel in panels {
+            let Some(&first) = panel.series.first() else {
+                continue;
+            };
+            let mut counts = vec![0_u32; count * count];
+            for &index in &panel.series {
+                let Marks::Points(scatter) = &marks[index] else {
+                    continue;
+                };
+                let raw = series[index].data.points().unwrap_or_default();
+                for (number, &(x, y)) in scatter.moved.as_deref().unwrap_or(raw).iter().enumerate()
+                {
+                    if number % 65_536 == 0 {
+                        records::check_cancelled()?;
+                    }
+                    counts[cell_of(y, &edges.1) * count + cell_of(x, &edges.0)] += 1;
+                }
+            }
+            let cells: Vec<_> = counts
+                .iter()
+                .enumerate()
+                .filter(|(_, points)| **points > 0)
+                .map(|(cell, &points)| {
+                    let (column, row) = (cell % count, cell / count);
+                    let points = f64::from(points);
+                    let shown = match components.log_density {
+                        true => points.log10(),
+                        false => points,
+                    };
+                    range = (range.0.min(shown), range.1.max(shown));
+                    (
+                        [
+                            edges.0[column],
+                            edges.1[row],
+                            edges.0[column + 1],
+                            edges.1[row + 1],
+                        ],
+                        shown,
+                    )
+                })
+                .collect();
+            if let Marks::Points(scatter) = &mut marks[first] {
+                scatter.density = Some(cells);
+            }
+        }
+    }
+    Ok(Geometry {
+        cell_range: (range.0 <= range.1).then_some(range),
+        color_scale: scale,
+        ..Geometry::plain(XAxis::Numeric, marks, extents, false)
+    })
+}
+
+/// The coloured points of a panel's series, `of` them, in a mixed order that
+/// is the same each time: in table order the last readings, or the last
+/// group, would cover the others, and make the values look like theirs.
+/// Points without a value come first, beneath the others.
+fn mixed_points(series: &[PreparedSeries], marks: &[Marks], of: &[usize]) -> Vec<ColoredMark> {
+    let mut points = Vec::new();
+    for &index in of {
+        let (Marks::Points(scatter), SeriesData::Colored(colored)) =
+            (&marks[index], &series[index].data)
+        else {
+            continue;
+        };
+        let at = scatter.moved.as_deref().unwrap_or(&colored.points);
+        points.extend(at.iter().zip(&colored.values).map(|(&at, &value)| {
+            let mark = ColoredMark {
+                at,
+                value,
+                series: index,
+            };
+            (!value.is_nan(), mark)
+        }));
+    }
+    let mut keyed: Vec<_> = points
+        .into_iter()
+        .enumerate()
+        .map(|(place, (valued, mark))| ((valued, mixed(place as u64)), mark))
+        .collect();
+    keyed.sort_unstable_by_key(|(key, _)| *key);
+    keyed.into_iter().map(|(_, mark)| mark).collect()
+}
+
+/// A number's place in the mixed order: SplitMix64's output, which differs
+/// for every number.
+fn mixed(place: u64) -> u64 {
+    let mut z = place.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// The bin of `edges` that `value`, within them, falls in: from its low edge
+/// up to its high one, which only the last bin takes in, as NumPy counts.
+fn cell_of(value: f64, edges: &[f64]) -> usize {
+    edges
+        .partition_point(|edge| *edge <= value)
+        .saturating_sub(1)
+        .min(edges.len() - 2)
 }
 
 /// A heatmap: a statistic in each cell of X columns and rows.

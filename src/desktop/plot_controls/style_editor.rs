@@ -268,6 +268,8 @@ pub(in crate::desktop) struct StyleContext<'a> {
     pub horizontal: bool,
     /// A bar plot of points, which take the series' markers.
     pub bar_points: bool,
+    /// Whether a scatter plot colours its points by value or shows density.
+    pub colored_points: bool,
     /// Whether a map (or a figure's maps) draws points, or tracks: points
     /// take markers, tracks lines.
     pub map_points: bool,
@@ -318,9 +320,9 @@ impl StyleContext<'_> {
         if has(PlotType::Scatter) {
             parts.push(ScatterLines);
         }
-        // A map coloured by value takes its colour map and colour bar from
-        // the heatmap's.
-        if has(PlotType::Heatmap) || has(PlotType::Map) {
+        // A map or scatter plot coloured by value takes its colour map and
+        // colour bar from the heatmap's.
+        if has(PlotType::Heatmap) || has(PlotType::Map) || self.colored_points {
             parts.extend([HeatmapCells, ColorBar]);
         }
         if self.references {
@@ -1661,6 +1663,7 @@ mod tests {
             colormap: Colormap::default(),
             horizontal: false,
             bar_points: false,
+            colored_points: false,
             map_points: false,
             map_tracks: false,
             x_ticks: &[],

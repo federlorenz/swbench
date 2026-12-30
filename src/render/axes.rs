@@ -96,6 +96,10 @@ pub fn axis_titles(
             (Some(_), crate::plot_view::MapMarks::Grid) => "Readings".to_owned(),
             (Some(colour), _) => colour,
         }
+    } else if components.shows_density(plot.general.plot_type) {
+        "Points".to_owned()
+    } else if let Some(column) = plot.general.point_color() {
+        single(std::slice::from_ref(column), "")
     } else if components.cell_statistic == BarStatistic::Count {
         "Count".to_owned()
     } else if geometry.single_readings {

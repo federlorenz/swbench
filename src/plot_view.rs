@@ -442,6 +442,21 @@ choice! {
     }
 }
 
+choice! {
+    /// How a scatter plot shows its points.
+    ScatterMarks {
+        Points => "Each point",
+        Density => "Density: points in each cell",
+    }
+}
+
+fn is_default_cells(cells: &u32) -> bool {
+    *cells == DENSITY_CELLS
+}
+
+/// How many density cells span the points each way, until set.
+const DENSITY_CELLS: u32 = 50;
+
 fn is_default_choice<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
@@ -542,6 +557,17 @@ pub struct PlotComponents {
     pub hide_isolated: bool,
     /// Scatter points as they are, or as a Bland–Altman plot of agreement.
     pub scatter_view: ScatterView,
+    /// Each scatter point, or how many fall in each cell of a grid, for
+    /// plots with too many to tell apart.
+    #[serde(skip_serializing_if = "is_default_choice")]
+    pub scatter_marks: ScatterMarks,
+    /// How many density cells span the points, across and up.
+    #[serde(skip_serializing_if = "is_default_cells")]
+    pub density_cells: u32,
+    /// Colour density cells by the logarithm of their counts, which tells
+    /// sparse cells apart where a few hold most points.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub log_density: bool,
     /// The line where Y equals X, or where the difference is zero in a
     /// Bland–Altman plot.
     pub identity_line: bool,
@@ -622,6 +648,9 @@ impl Default for PlotComponents {
             band_opacity: 20,
             hide_isolated: false,
             scatter_view: ScatterView::default(),
+            scatter_marks: ScatterMarks::default(),
+            density_cells: DENSITY_CELLS,
+            log_density: false,
             identity_line: false,
             fit: ScatterFit::default(),
             fit_summary: true,
@@ -647,6 +676,7 @@ impl PlotComponents {
     pub const MARKER_SIZE: std::ops::RangeInclusive<u32> = 1..=20;
     pub const OPACITY: std::ops::RangeInclusive<u32> = 5..=100;
     pub const BINS: std::ops::RangeInclusive<u32> = 1..=500;
+    pub const DENSITY_CELLS: std::ops::RangeInclusive<u32> = 5..=200;
     pub const DECIMALS: std::ops::RangeInclusive<u32> = 0..=6;
 
     pub fn validate(&self) -> anyhow::Result<()> {
@@ -671,15 +701,39 @@ impl PlotComponents {
                 .is_none_or(|decimals| Self::DECIMALS.contains(&decimals)),
             "Estimates are written with 0 to 6 decimals"
         );
-        self.color_limits()?;
+        anyhow::ensure!(
+            Self::DENSITY_CELLS.contains(&self.density_cells),
+            "Density cells must be between 5 and 200 across"
+        );
+        // Only the plot knows whether its colours are times.
+        self.color_limits(false)
+            .or_else(|error| self.color_limits(true).map_err(|_| error))?;
         self.cell_below()?;
         self.events.validate()?;
         Ok(())
     }
 
-    /// The typed ends of a heatmap's colour scale.
-    pub fn color_limits(&self) -> anyhow::Result<Limits> {
-        PlotAxes::limits("Colour", &self.color_min, &self.color_max, false)
+    /// The typed ends of the colour scale, as dates where it shows times.
+    pub fn color_limits(&self, time: bool) -> anyhow::Result<Limits> {
+        PlotAxes::limits("Colour", &self.color_min, &self.color_max, time)
+    }
+
+    /// Whether a scatter plot coloured by value also draws lines in its
+    /// groups' colours, for which it keeps its legend. `series` is how many
+    /// each panel has.
+    pub fn draws_group_lines(
+        &self,
+        plot_type: PlotType,
+        mut series: impl Iterator<Item = usize>,
+    ) -> bool {
+        plot_type == PlotType::Scatter
+            && (self.fit != ScatterFit::None || self.scatter_view == ScatterView::Agreement)
+            && series.any(|series| series > 1)
+    }
+
+    /// Whether a plot of this type shows how dense its points are.
+    pub fn shows_density(&self, plot_type: PlotType) -> bool {
+        plot_type == PlotType::Scatter && self.scatter_marks == ScatterMarks::Density
     }
 
     /// The value below which heatmap cells are outlined, if any.
@@ -972,9 +1026,24 @@ pub struct PlotGeneral {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub color: Vec<String>,
+    /// A scatter plot's colour column: its numbers or times colour the
+    /// points. Empty to colour by group.
+    #[serde(
+        default,
+        deserialize_with = "axis_columns",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub point_color: Vec<String>,
 }
 
 impl PlotGeneral {
+    /// The column whose values colour a scatter plot's points.
+    pub fn point_color(&self) -> Option<&String> {
+        (self.plot_type == PlotType::Scatter)
+            .then(|| self.point_color.first())
+            .flatten()
+    }
+
     /// The column whose values each count once, where this type of plot
     /// takes one.
     pub fn unit(&self) -> Option<&String> {
@@ -1964,6 +2033,23 @@ mod tests {
         assert_eq!(find("rr", &several), pair("low", "high"));
         assert_eq!(find("f", &["flow", "fhigh"]), None);
         assert_eq!(find("estimate", &["conf.low"]), None);
+    }
+
+    #[test]
+    fn a_scatter_plot_saves_only_what_it_sets() {
+        // Views saved before coloured points and density are written as
+        // they were.
+        let components = serde_json::to_value(PlotComponents::default()).unwrap();
+        for name in ["scatter_marks", "density_cells", "log_density"] {
+            assert!(components.get(name).is_none(), "{name}");
+        }
+        let general = serde_json::to_value(PlotGeneral::default()).unwrap();
+        assert!(general.get("point_color").is_none());
+        let bad = PlotComponents {
+            density_cells: 4,
+            ..PlotComponents::default()
+        };
+        assert!(bad.validate().is_err());
     }
 
     #[test]
