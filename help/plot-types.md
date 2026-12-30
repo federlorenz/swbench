@@ -5,12 +5,13 @@ Choose the type under **General**. Each type asks for its own columns there, and
 - **Line**: readings or means over time.
 - **Scatter**: one measurement against another, such as a sensor against a reference, with fitted lines and agreement statistics.
 - **Box**: the spread of readings in each category, as boxes or violins.
-- **Bar**: a statistic for each category, with error bars.
+- **Bar**: a statistic for each category, with error bars, or how many rows or households there are and their shares.
 - **Histogram**: how often values occur, as bars, an exceedance curve or a cumulative distribution.
 - **Heatmap**: a statistic in a grid, such as hour of day against site.
 - **Paired**: each pair, such as a household, across conditions, such as before and after.
 - **Events**: readings around each event, such as each time cooking starts.
 - **Map**: readings where they were taken. See **Maps**.
+- **Estimates**: estimates with their own intervals, such as a model's results, as a forest plot.
 
 ## Line
 
@@ -57,21 +58,40 @@ The spread of readings in each category of the text X columns (or one box per Y 
 
 ## Bar
 
-A statistic for each category of the text X columns: **Statistic** is the mean (the default), median, sum, count, minimum or maximum.
+A statistic for each category of the text X columns: **Statistic** is the mean (the default), median, sum, count, minimum, maximum, geometric mean or any percentile.
 
 ![Mean PM2.5 at each site, with 95% confidence intervals as error bars.](bar.png)
 
 [[demo: Help: Mean PM2.5 by site]]
 
-- **Error bars** on means: standard deviation, standard error or a 95% confidence interval (Student's t, so it is wide for a few readings).
+- **Error bars** on means: standard deviation, standard error or a 95% confidence interval (Student's t, so it is wide for a few readings). On geometric means they are those of the logarithms, turned back.
 - **Stack groups** stacks the groups' bars instead of setting them side by side.
 - **Style → Points** draws a point and its error bar for each category instead of a bar.
 - **Horizontal** lays the plot on its side, with categories down the Y axis.
 - **Order** sorts the categories by value, rising or falling.
 
+## Counts and shares
+
+A bar plot can also count rows, such as the households that use each fuel. Under **General**, choose **Bars show → How many rows**: no Y column is needed, and the categories can be text answers or any other column.
+
+- **Count each … once** counts households, or whatever the column names, rather than rows, so a household visited three times counts once.
+- **Several answers in** names a column whose cells can hold more than one answer, such as `firewood lpg`, which then counts under both. Answers are separated by spaces in ODK's own values, and by semicolons in its labels.
+- **Components → Show** gives the count, or the share of each category, of each group, or of everything. For the share of each arm's households that use each fuel, put the fuels along X, group by arm, and choose **Share of each group**.
+- Rows without an answer are left out, and **Components** says how many. **Show blanks as “No answer”** counts them instead.
+- **Stack groups** stacks bars that share a whole. Others stand side by side, and a note says why.
+- **95% intervals** on shares are Wilson's. They take what is counted as independent, so count households rather than visits.
+
+## Values, group sizes and one value per household
+
+For box and bar plots:
+
+- **General → One value per** makes each household, or whatever the column names, count once: the plot takes the mean of its readings in each category and group first. Without it, a thousand readings from eight households give an error bar for a thousand. Histograms have it too.
+- **Components → Show points** draws each value over its box or bar, spread sideways where many are alike.
+- **Components → Write group sizes** writes how many values there are, as `n = 24`, under each category, with one number for each group in the legend's order.
+
 ## Categories
 
-Box and bar plots take any number of text X columns under **General → Categories (X axis)**.
+Box, bar and estimates plots take any number of text X columns under **General → Categories (X axis)**.
 
 - With two or more, each combination of their values that occurs gets its own box or bar, named like `site-a · room-1`, and the axis is titled with the columns, like `site · room`.
 - Combinations are sorted by the first column ticked, then the next. To change which comes first, untick a column and tick it again: it moves last.
@@ -81,7 +101,7 @@ Once the plot is shown, **Categories shown** under the **Apply plot settings** b
 
 - Untick a category to leave it out of the plot; **Show all** brings them back.
 - **⬆** and **⬇** move a category along the axis; **Reset order** sorts them again.
-- Press **Apply categories**. The choice is saved with the view, and applies to box and bar plots alike.
+- Press **Apply categories**. The choice is saved with the view, and applies to box, bar and estimates plots alike.
 - Bars sorted by value under **Components → Order** keep that order; the order chosen here applies with **Category order**.
 
 ## Histogram
@@ -140,3 +160,13 @@ The demo's events start where PM2.5 first rises above 20 µg/m³ in the evening,
 ## Map
 
 Readings at their positions, from longitude and latitude columns, as points, as each source's track, or as a grid of cells, coloured by a measurement or by group, at true proportions, with a scale bar. A map can have GeoJSON overlays, such as a study area's boundary, and a background image or a fetched street map. See **Maps**.
+
+## Estimates
+
+Estimates with their own intervals, one table row each, as a forest plot. The app draws the numbers as they are and calculates nothing. They can come from **Aggregate**, or from a CSV of a model's results made in R or Python and imported as its own dataset.
+
+- **General**: choose the columns that name the rows, the column of estimates, and the columns of **Interval from** and **Interval to**. The interval's columns fill themselves in when their names are Aggregate's or usual ones, such as `conf.low` and `conf.high`. Check them.
+- **No-effect line** draws a dashed line at 0 for differences or at 1 for ratios. For ratios, also tick **Log X** under **Axes**.
+- **Write numbers** writes each estimate beside its row, such as `1.23 (0.98, 1.54)`.
+- Rows stand in the table's order, or sorted by value under **Order**. Groups, such as crude and adjusted models, stand side by side on a row.
+- Two rows with the same name in the same group stop the plot: group or name the rows by the column that tells them apart.
