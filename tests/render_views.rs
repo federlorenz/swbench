@@ -65,6 +65,25 @@ fn every_saved_plot_and_figure_is_drawn() -> Result<()> {
     )?;
     assert_eq!(svgs.written.len(), 14);
 
+    // PDF at the canvas size, 0.75 points a pixel, with its fonts inside.
+    let pdfs = render_saved_views(
+        &document,
+        &revision,
+        &temp.path().join("pdfs"),
+        ExportFormat::Pdf,
+        None,
+    )?;
+    assert_eq!((pdfs.written.len(), pdfs.failed.len()), (14, 0));
+    let pdf = std::fs::read(temp.path().join("pdfs/Help_ PM2.5 by site.pdf"))?;
+    let pdf = String::from_utf8_lossy(&pdf);
+    let points = |pixels: u32| f64::from(pixels) * 0.75;
+    let size = format!(
+        "/MediaBox [0 0 {} {}]",
+        points(visual.width),
+        points(visual.height)
+    );
+    assert!(pdf.contains(&size) && pdf.contains("DejaVuSans"), "{size}");
+
     // What cannot be drawn says why, and names the views there are.
     let error = |name: &str, file: &str| {
         render_saved_view(&document, &revision, name, &temp.path().join(file), None)
@@ -78,7 +97,7 @@ fn every_saved_plot_and_figure_is_drawn() -> Result<()> {
     );
     assert!(unknown.contains("Help: Figure grid"), "{unknown}");
     assert!(error("Help: Edited table", "x.png").contains("it has no plot"));
-    assert!(error("Help: PM2.5 by site", "x.jpg").contains("Choose a .png or .svg"));
+    assert!(error("Help: PM2.5 by site", "x.jpg").contains("Choose a .png, .svg or .pdf"));
     Ok(())
 }
 

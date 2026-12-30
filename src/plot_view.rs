@@ -1138,8 +1138,14 @@ impl PlotFont {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct PlotVisual {
+    /// The canvas's size in reference pixels, of which an inch has 96: 340
+    /// is 90 mm.
     pub width: u32,
     pub height: u32,
+    /// The unit the form shows the size in; the size itself is in pixels.
+    #[serde(skip_serializing_if = "is_default_choice")]
+    pub size_unit: SizeUnit,
+    /// The resolution of a PNG export.
     pub dpi: u32,
     pub resize_preview: bool,
     /// Short date labels with the shared date under the end of the axis, as
@@ -1161,6 +1167,7 @@ impl Default for PlotVisual {
         Self {
             width: 614,
             height: 461,
+            size_unit: SizeUnit::default(),
             dpi: 100,
             resize_preview: true,
             concise_dates: true,
@@ -1173,13 +1180,31 @@ impl Default for PlotVisual {
     }
 }
 
+choice! {
+    /// The unit a canvas size is given in.
+    SizeUnit { Pixels => "pixels", Millimetres => "mm", Inches => "inches" }
+}
+
+impl SizeUnit {
+    /// How many of these a reference pixel is.
+    pub fn per_pixel(self) -> f64 {
+        let inch = f64::from(PlotVisual::REFERENCE_DPI);
+        match self {
+            Self::Pixels => 1.0,
+            Self::Millimetres => 25.4 / inch,
+            Self::Inches => 1.0 / inch,
+        }
+    }
+}
+
 impl PlotVisual {
-    pub const WIDTH: std::ops::RangeInclusive<u32> = 480..=2400;
-    pub const HEIGHT: std::ops::RangeInclusive<u32> = 320..=1600;
-    pub const DPI: std::ops::RangeInclusive<u32> = 72..=300;
+    pub const WIDTH: std::ops::RangeInclusive<u32> = 200..=2400;
+    pub const HEIGHT: std::ops::RangeInclusive<u32> = 160..=1600;
+    pub const DPI: std::ops::RangeInclusive<u32> = 72..=600;
     pub const TEXT_SIZE: std::ops::RangeInclusive<u32> = 8..=40;
     pub const REFERENCE_DPI: u32 = 96;
-    pub const MAX_BITMAP_SIDE: u32 = 4096;
+    /// A PNG's longest side, in pixels: 180 mm at 600 DPI is 4252.
+    pub const MAX_BITMAP_SIDE: u32 = 8192;
 
     pub fn scaled(&self, pixels: u32) -> u32 {
         ((u64::from(pixels) * u64::from(self.dpi) + 48) / u64::from(Self::REFERENCE_DPI)) as u32
@@ -1194,7 +1219,8 @@ impl PlotVisual {
         );
         anyhow::ensure!(
             self.scaled(self.width).max(self.scaled(self.height)) <= Self::MAX_BITMAP_SIDE,
-            "Reduce the canvas size or DPI to fit within 4096 pixels per side"
+            "Reduce the canvas size or DPI to fit within {} pixels per side",
+            Self::MAX_BITMAP_SIDE
         );
         anyhow::ensure!(
             [self.axis_label_size, self.tick_label_size, self.legend_size]
@@ -1757,6 +1783,7 @@ impl StylePreset {
         if !size {
             look.width = visual.width;
             look.height = visual.height;
+            look.size_unit = visual.size_unit;
             look.dpi = visual.dpi;
         }
         look
@@ -2203,21 +2230,27 @@ mod tests {
         Ok(())
     }
 
-    /// PNGs export at up to 300 DPI, as journals ask, while the bitmap
-    /// stays within 4096 pixels a side.
+    /// PNGs export at up to 600 DPI, as journals ask, while the bitmap
+    /// stays within 8192 pixels a side.
     #[test]
-    fn png_exports_reach_300_dpi() {
+    fn png_exports_reach_600_dpi() {
         let visual = |width, dpi| PlotVisual {
             width,
             dpi,
             ..PlotVisual::default()
         };
-        // A double-column figure, 7 inches wide.
-        assert!(visual(672, 300).validate().is_ok());
-        assert!(visual(672, 301).validate().is_err());
+        // A double-column figure, 7 inches wide, and a single column.
+        assert!(visual(672, 600).validate().is_ok());
+        assert!(visual(672, 601).validate().is_err());
         assert!(visual(672, 71).validate().is_err());
-        let wide = visual(1400, 300).validate().unwrap_err().to_string();
-        assert!(wide.contains("4096 pixels per side"), "{wide}");
+        let column = 90.0 / SizeUnit::Millimetres.per_pixel();
+        assert_eq!(column.round(), 340.0);
+        assert!(visual(340, 600).validate().is_ok());
+        let wide = visual(1400, 600).validate().unwrap_err().to_string();
+        assert!(wide.contains("8192 pixels per side"), "{wide}");
+        // The unit is written only where it is not pixels.
+        let written = |visual: &PlotVisual| serde_json::to_string(visual).unwrap();
+        assert!(!written(&visual(672, 300)).contains("size_unit"));
     }
 
     /// A preset keeps a plot's look without its words, and applying it as a

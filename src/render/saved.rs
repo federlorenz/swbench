@@ -1,4 +1,4 @@
-//! Drawing a dataset's saved views to PNG or SVG files, as the app's Export
+//! Drawing a dataset's saved views to PNG, SVG or PDF files, as the app's Export
 //! draws them: the command line's `render` and `render-all`.
 use super::{
     combined::{prepare_part, CombinedFigure, PartCell},
@@ -11,18 +11,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The format a file's extension asks for: `.png` or `.svg`.
+/// The format a file's extension asks for: `.png`, `.svg` or `.pdf`.
 pub fn format_for(path: &Path) -> Result<ExportFormat> {
-    match path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("png") => Ok(ExportFormat::Png),
-        Some("svg") => Ok(ExportFormat::Svg),
-        _ => bail!("Choose a .png or .svg filename for {}", path.display()),
-    }
+    ExportFormat::of(path).ok_or_else(|| {
+        anyhow!(
+            "Choose a .png, .svg or .pdf filename for {}",
+            path.display()
+        )
+    })
 }
 
 /// What a saved view draws, if anything.

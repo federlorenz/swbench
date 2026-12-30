@@ -71,6 +71,6 @@ Long logs draw quickly: each line keeps only the readings that change what a pix
 
 ## Exporting
 
-**Export** in the right sidebar saves the plot as applied: **PNG…** at the DPI set under **Visual**, or **SVG…** for editing in a drawing program. The default is 640 × 480 at 100 DPI, in DejaVu Sans with Matplotlib's colours. The preview on screen fits the pane; exports use the canvas size.
+**Export** in the right sidebar saves the plot as applied: **PNG…** at the DPI set under **Visual**, **SVG…** for editing in a drawing program, or **PDF…** for a journal or a report. **Visual → Size in** gives the canvas size in pixels, mm or inches. The default is 640 × 480 at 100 DPI, in DejaVu Sans with Matplotlib's colours. The preview on screen fits the pane; exports use the canvas size.
 
 > Changing appearance (legend, style, axes, components) redraws without reading the table again, so it is quick even for large datasets.

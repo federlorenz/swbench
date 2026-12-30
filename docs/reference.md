@@ -751,7 +751,7 @@ demo's views or how plots are drawn, draw them again with
      part label. The figure's background moved here from **Canvas**, and
      its font from **Visual**; a figure saved with them there opens with
      them as the automatic values.
-   - **Export**: PNG or SVG of the figure as applied, from its finished
+   - **Export**: PNG, SVG or PDF of the figure as applied, from its finished
      drawing of the open data: while an applied change or changed data is
      still drawing, the buttons wait (“Drawing…”), so an export never mixes
      the new settings or data with the last drawing's plots. A figure with
@@ -804,8 +804,12 @@ demo's views or how plots are drawn, draw them again with
    Plotters draws the legend as part of the figure. The **Legend** section
    controls its position, placement inside or outside the axes, and columns.
    Use **Visual** to set the canvas width and height and the PNG export DPI,
-   from 72 to 300, within 4096 pixels a side (the font, text sizes and
-   colours are set under **Style**). Canvas and
+   from 72 to 600, within 8192 pixels a side (the font, text sizes and
+   colours are set under **Style**). **Size in** gives the size in pixels,
+   mm or inches: a journal's 90 mm column is 340 pixels, to which the size is
+   rounded, and is within 0.2 mm of what you type. The smallest canvas is
+   200 × 160 pixels (53 × 42 mm). A text size of 9 pixels is close to 7
+   points. Canvas and
    text sizes use reference pixels at 96 DPI, so a higher DPI exports a larger
    PNG with the same proportions and relative text sizes. An outside legend
    is placed within the canvas, beside the axes. The defaults export a
@@ -815,9 +819,14 @@ demo's views or how plots are drawn, draw them again with
    the pane. It redraws at the new size after the window or pane is resized.
    Lines and text are smoothed by drawing at twice the resolution and
    averaging. **Export** saves the plot as shown with the applied settings:
-   **PNG…** at the export DPI (recorded in the file), or **SVG…** at the
+   **PNG…** at the export DPI (recorded in the file), **SVG…** at the
    canvas size, with text set in the chosen font, which the viewer needs
-   installed to match. **Save a record**, on by default, writes a text file
+   installed to match, or **PDF…** at the canvas size, with the fonts in the
+   file, so it looks the same on any computer and its text can be selected
+   and searched. Lines, points and text in an SVG or PDF stay sharp at any
+   size; a map's background image keeps the canvas's resolution. A scatter
+   of very many points makes a large PDF, about 3 MB for 20,000 see-through
+   points: a PNG is smaller past that. **Save a record**, on by default, writes a text file
    beside every export saying how it was made: see
    [Export records](#export-records).
    Use **Canvas** to toggle major or minor gridlines (their colours are set
@@ -2127,16 +2136,16 @@ each request, as the app's **Ask** does, and scores its replies. `models`
 lists, downloads, serves and removes the models the app runs itself. See
 [Trying assistants on a set of requests](assistant-eval.md).
 
-`render` draws a saved view to a PNG or SVG file, chosen by the file's
+`render` draws a saved view to a PNG, SVG or PDF file, chosen by the file's
 extension, exactly as the app's **Export** draws it: a table view's plot
 or a combined figure, at its canvas size, style and resolution.
 
 - `--dpi N` draws PNGs at N DPI instead of the view's own resolution,
-  from 72 to 300.
+  from 72 to 600.
 - `render-all DATASET FOLDER` draws every saved table view with a plot and
   every combined figure into FOLDER (made if needed), each named after its
   view, with characters file systems refuse replaced by `_`. PNG unless
-  `--svg`. Views without a plot, and coverage views, are skipped. A view
+  `--svg` or `--pdf`. Views without a plot, and coverage views, are skipped. A view
   that cannot be drawn is reported, the rest are still drawn, and the
   command then fails.
 - A view keeps the colours its plot gave each group, so `render` colours

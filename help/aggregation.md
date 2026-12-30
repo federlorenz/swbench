@@ -29,6 +29,8 @@ The demo view above groups by site in 1-hour bins of **Datetime**, takes the mea
 - `std`: the sample standard deviation (n − 1).
 - `se`: the standard error of the mean, std / √n.
 - `ci`: a confidence interval for the mean from Student's t, as two columns, such as `particle-monitor_PM2.5_ci95_low` and `_ci95_high`.
+- **Percentiles**: any others, typed with commas between, such as `5, 95`, in columns such as `_p95`.
+- `geomean`, `geosd` and `geoci`: the geometric mean, the geometric standard deviation (a ratio) and a confidence interval for the geometric mean, for skewed readings such as concentrations. Zero and negative readings have no logarithm: a row with any is blank in these, and `nonpositive` counts them, unless **Leave out readings at or below zero** is ticked.
 - `completeness`: the share of the readings expected in the row that are there, in percent, from each monitor's logging interval. A monitor that missed nothing reads 100%, and readings written twice for the same time count once. Group by `identifier` for it, as each row must be one monitor's readings.
 
 - `twmean`: the time-weighted mean. Each reading counts for the time until its monitor's next reading, up to twice the monitor's usual interval in the row, so a monitor that logged more often, or a burst of readings, does not count more. A reading before a longer gap, and a monitor's last reading in the row, count for the usual interval. With readings evenly spaced it equals `mean`.
