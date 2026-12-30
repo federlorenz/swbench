@@ -10,6 +10,8 @@ pub(super) struct Shown<'a> {
     pub time_x: bool,
     pub drawn: &'a [NoteDrawn],
     pub panels: &'a [PanelValues],
+    /// Whether the plot is there to click on.
+    pub can_place: bool,
     /// A note's automatic font, size and colour.
     pub text: AutoText,
 }
@@ -39,7 +41,16 @@ pub(super) fn controls(
     shown: &Shown<'_>,
     applied: &PlotNotes,
     notes: &mut PlotNotes,
+    // The note that the next click on the plot places.
+    placing: &mut Option<usize>,
 ) {
+    if !applied.notes.is_empty() && shown.can_place {
+        ui.weak(if notes == applied {
+            "Drag a note on the plot to move it. With an arrow, its text and its tip move apart."
+        } else {
+            "Apply or discard the changes to drag notes on the plot."
+        });
+    }
     let mut remove = None;
     for (index, note) in notes.notes.iter_mut().enumerate() {
         ui.push_id(index, |ui| {
@@ -50,6 +61,20 @@ pub(super) fn controls(
                 }
             });
             note_controls(ui, shown, note);
+            let waiting = *placing == Some(index);
+            ui.horizontal_wrapped(|ui| {
+                let button = egui::Button::new("Place on the plot").selected(waiting);
+                let button = ui
+                    .add_enabled(shown.can_place, button)
+                    .on_hover_text("Then click on the plot to fill in the position")
+                    .on_disabled_hover_text("Show the plot to click on it");
+                if button.clicked() {
+                    *placing = (!waiting).then_some(index);
+                }
+                if waiting {
+                    ui.weak("Click on the plot, or press Esc.");
+                }
+            });
             // Only of a note as it is drawn, not one being changed.
             let drawn = shown
                 .drawn
@@ -63,6 +88,7 @@ pub(super) fn controls(
     }
     if let Some(index) = remove {
         notes.notes.remove(index);
+        *placing = None;
     }
     if ui.button("Add note").clicked() {
         notes.notes.push(PlotNote::default());
@@ -139,21 +165,32 @@ fn note_controls(ui: &mut egui::Ui, shown: &Shown<'_>, note: &mut PlotNote) {
             if !on_plot {
                 ui.label("Text goes");
                 egui::ComboBox::from_id_salt("note_side")
-                    .selected_text(note.side.label())
+                    .selected_text(match note.offset {
+                        Some(_) => "Where dragged",
+                        None => note.side.label(),
+                    })
                     .show_ui(ui, |ui| {
                         for &side in NoteSide::ALL {
-                            ui.selectable_value(&mut note.side, side, side.label());
+                            let chosen = note.offset.is_none() && note.side == side;
+                            if ui.selectable_label(chosen, side.label()).clicked() {
+                                note.side = side;
+                                note.offset = None;
+                            }
                         }
                     });
                 ui.end_row();
-                if note.side != NoteSide::Over {
+                if note.offset.is_some() || note.side != NoteSide::Over {
                     ui.label("Distance");
                     ui.horizontal(|ui| {
-                        let mut gap = note.gap();
-                        let range = 0..=PlotNote::MAX_DISTANCE;
-                        let field = egui::DragValue::new(&mut gap).range(range).suffix(" px");
-                        if ui.add(field).changed() {
-                            note.distance = Some(gap);
+                        if note.offset.is_none() {
+                            let mut gap = note.gap();
+                            let range = 0..=PlotNote::MAX_DISTANCE;
+                            let field = egui::DragValue::new(&mut gap).range(range).suffix(" px");
+                            if ui.add(field).changed() {
+                                note.distance = Some(gap);
+                            }
+                        } else {
+                            ui.weak("As dragged");
                         }
                         ui.checkbox(&mut note.arrow, "Arrow")
                             .on_hover_text("From the text to its position in the data");

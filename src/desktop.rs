@@ -791,6 +791,7 @@ mod import_form;
 mod info_tab;
 mod local_models_panel;
 mod main_window;
+mod note_mouse;
 mod plot_controls;
 mod plot_display;
 mod plot_render;

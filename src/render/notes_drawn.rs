@@ -367,3 +367,229 @@ fn combined_figures_and_the_command_line_draw_the_notes() -> Result<()> {
     export(&drawn.figure(), ExportFormat::Pdf, &path)?;
     Ok(())
 }
+
+/// Plots of every type without panels, by name.
+fn plain_plots() -> Vec<(&'static str, PlotSettings)> {
+    let mut plots = every_type();
+    for (_, plot) in &mut plots {
+        plot.panel = PlotPanel::default();
+    }
+    plots
+}
+
+fn near(a: i32, b: f64, allowed: f64) -> bool {
+    (f64::from(a) - b).abs() <= allowed
+}
+
+/// A click gives the position whose note is then drawn where the click was.
+#[test]
+fn a_click_is_written_as_the_axes_write_it() -> Result<()> {
+    let study = Study::new()?;
+    for (name, plot) in plain_plots() {
+        for log in [false, true] {
+            let mut plot = plot.clone();
+            if log {
+                if !matches!(name, "line" | "scatter") {
+                    continue;
+                }
+                plot.axes.y_log = true;
+            }
+            let (.., shown) = study.draw_shown(&plot)?;
+            let panel = &shown.panels[0];
+            let at = |range: &std::ops::Range<i32>, share: f64| {
+                f64::from(range.start) + share * f64::from(range.end - range.start)
+            };
+            for (x, y) in [
+                (0.0, 1.0),
+                (0.13, 0.81),
+                (0.5, 0.37),
+                (0.77, 0.6),
+                (1.0, 0.0),
+            ] {
+                let click = (at(&panel.x.pixels, x), at(&panel.y.pixels, y));
+                assert!(panel.holds(click));
+                let note = panel.put(&note("here", "", ""), click);
+                let (.., shown) = study.draw_shown(&with(plot.clone(), vec![note.clone()]))?;
+                assert_eq!(shown.notes[0].problem, None, "{name}: {note:?}");
+                let point = shown.panels[0].notes[0].point.unwrap();
+                // Categories: a twentieth of one, or half a narrow cell.
+                let allowed = |categories: usize, range: &std::ops::Range<i32>| {
+                    if categories == 0 {
+                        return 2.0;
+                    }
+                    let wide = f64::from(range.end - range.start) / categories as f64;
+                    if wide > 10.0 {
+                        0.05 * wide + 1.0
+                    } else {
+                        0.5 * wide + 2.0
+                    }
+                };
+                let count = |word: &str| usize::from(word.contains(char::is_alphabetic));
+                let categories = match name {
+                    "heatmap" => (48, 2),
+                    "box" | "bar" | "rows-counted" => (2, 0),
+                    "bars-on-side" => (0, 2),
+                    "paired" => (10, 0),
+                    "estimates" => (0, 6),
+                    "timeline" => (0, 10),
+                    _ => (0, 0),
+                };
+                assert_eq!(count(&note.y) > 0, categories.1 > 0, "{name}: {note:?}");
+                assert!(
+                    near(point.0, click.0, allowed(categories.0, &panel.x.pixels))
+                        && near(point.1, click.1, allowed(categories.1, &panel.y.pixels)),
+                    "{name}, log {log}: clicked {click:?}, drawn {point:?}: {note:?}"
+                );
+                // A free note goes under the click too.
+                let free = panel.put(&free("here", "", ""), click);
+                assert!(free.shares().is_ok(), "{free:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The places reported are those of the finished picture, in shares of it.
+#[test]
+fn a_note_is_found_where_the_picture_shows_it() -> Result<()> {
+    let study = Study::new()?;
+    let (_, line) = plain_plots().swap_remove(0);
+    for mut note in [
+        free("free", "30", "50"),
+        arrow("", "2026-03-02 14:00", "100", NoteSide::Right),
+    ] {
+        note.look.color = Some(Color::opaque(MAGENTA));
+        let (image, _, _, shown) = study.draw_shown(&with(line.clone(), vec![note]))?;
+        let ([left, top, right, bottom], _) = colored(&image, MAGENTA).unwrap();
+        let scale = f64::from(shown.size.0) / image.size[0] as f64;
+        let placed = shown.panels[0].notes[0];
+        match placed.point {
+            // The arrow's tip is 3 pixels right of its point.
+            Some(point) => {
+                assert!(near(point.0, (f64::from(left) - 3.0) * scale, 3.0 * scale));
+                let middle = f64::from(top + bottom) / 2.0 * scale;
+                assert!(near(point.1, middle, 2.0 * scale));
+            }
+            None => {
+                let inside = [
+                    (placed.text.0, left, true),
+                    (placed.text.1, top, true),
+                    (placed.text.2, right, false),
+                    (placed.text.3, bottom, false),
+                ];
+                for (edge, at, before) in inside {
+                    let off = f64::from(at) * scale - f64::from(edge);
+                    let off = if before { off } else { -off };
+                    assert!((-2.0 * scale..8.0 * scale).contains(&off), "{edge} {at}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A dragged note is drawn where the drag showed it.
+#[test]
+fn a_dragged_note_goes_where_it_was_let_go() -> Result<()> {
+    let study = Study::new()?;
+    let (_, line) = plain_plots().swap_remove(0);
+    let at = ("2026-03-02 14:00", "100");
+    let mut notes = vec![free("free note", "40", "60"), note("no arrow", at.0, at.1)];
+    notes.extend(
+        NoteSide::ALL
+            .iter()
+            .map(|&side| arrow("Stove lit", at.0, at.1, side)),
+    );
+    let close = |a: notes::Box4, b: notes::Box4, allowed: f64| {
+        near(a.0, b.0.into(), allowed) && near(a.1, b.1.into(), allowed)
+    };
+    for before in notes {
+        let (.., shown) = study.draw_shown(&with(line.clone(), vec![before.clone()]))?;
+        let panel = &shown.panels[0];
+        let placed = panel.notes[0];
+        for grip in [NoteGrip::Text, NoteGrip::Point] {
+            for by in [
+                (0.0, 0.0),
+                (60.0, 0.0),
+                (0.0, -45.0),
+                (-70.0, 50.0),
+                (900.0, 900.0),
+            ] {
+                let moved = panel.drag(&before, &placed, grip, by);
+                let (.., shown) =
+                    study.draw_shown(&with(line.clone(), vec![moved.note.clone()]))?;
+                assert_eq!(shown.notes[0].problem, None);
+                let drawn = shown.panels[0].notes[0];
+                let what = format!("{before:?} {grip:?} by {by:?}: {moved:?}, drawn {drawn:?}");
+                assert!(close(drawn.text, moved.text, 2.0), "{what}");
+                let around = before.points() && grip == NoteGrip::Text;
+                if around {
+                    // The tip stays where it was.
+                    assert_eq!((&moved.note.x, &moved.note.y), (&before.x, &before.y));
+                    assert_eq!(drawn.point, placed.point, "{what}");
+                    // The text is where it was let go, or at the edge.
+                    if by.0 < 900.0 {
+                        let to = (placed.text.0 + by.0 as i32, placed.text.1 + by.1 as i32);
+                        assert!(close(drawn.text, (to.0, to.1, 0, 0), 2.0), "{what}");
+                    }
+                } else if by.0 < 900.0 {
+                    let to = placed
+                        .point
+                        .map(|point| (point.0 + by.0 as i32, point.1 + by.1 as i32));
+                    if let (Some(to), Some(point)) = (to, drawn.point) {
+                        assert!(near(point.0, to.0.into(), 1.5), "{what}");
+                        assert!(near(point.1, to.1.into(), 1.5), "{what}");
+                    }
+                    if before.place == NotePlace::Plot {
+                        let to = placed.text;
+                        let to = (to.0 + by.0 as i32, to.1 + by.1 as i32, 0, 0);
+                        assert!(close(drawn.text, to, 1.5), "{what}");
+                    }
+                }
+                // Along an axis it does not move on, what was typed stays.
+                if !around && by.0 == 0.0 {
+                    assert_eq!(moved.note.x, before.x);
+                }
+                if !around && by.1 == 0.0 {
+                    assert_eq!(moved.note.y, before.y);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// On a paired plot the same category comes once for each group.
+#[test]
+fn a_repeated_category_is_told_apart_by_its_number() -> Result<()> {
+    let study = Study::new()?;
+    let plots: std::collections::HashMap<_, _> = plain_plots().into_iter().collect();
+    let point = |x: &str| -> Result<Option<i32>> {
+        let plot = with(plots["paired"].clone(), vec![note("here", x, "60")]);
+        let (.., shown) = study.draw_shown(&plot)?;
+        let placed = shown.panels[0].notes.first();
+        Ok(placed.and_then(|placed| placed.point).map(|point| point.0))
+    };
+    let first = point("Evening")?.unwrap();
+    assert_eq!(point("evening (1)")?, Some(first));
+    let (second, third) = (
+        point("Evening (2)")?.unwrap(),
+        point("Evening (3)")?.unwrap(),
+    );
+    assert!(first < second && second < third);
+    // Groups are evenly spaced, and parts of a category lie between.
+    assert!((third - second - (second - first)).abs() <= 1);
+    let (after, back) = (
+        point("Evening (2) + 0.5")?.unwrap(),
+        point("Evening (2) - 0.5")?,
+    );
+    assert!(second < after && after < third && back.unwrap() < second);
+    assert_eq!(point("Evening (6)")?, None);
+    assert_eq!(point("Evening (0)")?, None);
+    assert_eq!(point("Evening + 3")?, None);
+    // A click on the third is written as the third.
+    let (.., shown) = study.draw_shown(&plots["paired"])?;
+    let put = shown.panels[0].put(&note("here", "", ""), (f64::from(third), 100.0));
+    assert_eq!(put.x, "Evening (3)");
+    Ok(())
+}

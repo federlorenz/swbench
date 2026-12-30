@@ -686,7 +686,10 @@ demo's views or how plots are drawn, draw them again with
    written as its axis writes it: a number, a date and time, a clock time on
    a timeline of days, or a category's or row's name, in the data's wording or
    that typed under **Style**, in capitals or not (where a name repeats along
-   the axis, the first is taken). Its text goes on one of eight sides, a
+   the axis, as in a paired plot of several groups, the first is taken, or
+   the one numbered, as in `Evening (2)`), and `Kitchen + 0.25` lies a
+   quarter of the way to the next category, `Kitchen - 0.25` to the one
+   before. Its text goes on one of eight sides, a
    **Distance** away in pixels (6, or 32 with an arrow, unless set), or on
    the position itself, and **Arrow** draws an arrow from the text to just
    short of the position. Text that would leave the plotting box is moved
@@ -695,7 +698,18 @@ demo's views or how plots are drawn, draw them again with
    from the left and down from the top, in percent; 0 and 100 are flush with
    the edges, so the text is inside the box. Each note has a light
    background, which can be turned off, and a font, size, colour and weight
-   under **Text look**; the arrow has the text's colour. In panels, a note is
+   under **Text look**; the arrow has the text's colour. While the section
+   is open, **Place on the plot** takes the position of a note from the next
+   click on the plot, written with the digits that the plot's pixels tell
+   apart (times to the minute, or finer where a pixel is less than one),
+   and the position under the mouse is shown beside it; Esc cancels. Applied
+   notes are dragged on the plot, each drag one step: a free note, or one
+   without an arrow, moves with its text; with an arrow, dragging the tip
+   moves the position and its text with it, and dragging the text leaves the
+   tip and keeps the text where it is let go (`offset` in the steps, in
+   pixels from the position to the text's middle, until another side is
+   chosen under **Text goes**). A note on several panels moves on them all.
+   Dragging waits while the section has unapplied changes. In panels, a note is
    on every panel, or on those with chosen values of the panel columns.
    Unlike reference lines, notes do not widen the axes: one outside the axis
    range, on no category there is, or whose value does not suit the axis is
