@@ -537,6 +537,7 @@ fn compare(rule: &str, expected: &Made, actual: &Made) -> Result<Option<String>>
                 "general.y",
                 "general.color",
                 "general.point_color",
+                "general.state",
                 "general.rows",
                 "groups",
             ] {

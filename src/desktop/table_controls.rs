@@ -3623,6 +3623,9 @@ mod tests {
                     no_answer: false,
                     color: Vec::new(),
                     point_color: Vec::new(),
+                    state: Vec::new(),
+                    monitor: Vec::new(),
+                    gap_minutes: None,
                 },
             },
         };

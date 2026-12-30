@@ -40,7 +40,7 @@ Type a **From** and a **To** under **Axes** to fix an axis's range; leave either
 - Datetime axes take dates such as `2026-03-01`, optionally with a time (`2026-03-01 08:00`), on the table's clock. Event plots take minutes from each event's start, and maps degrees.
 - On a log axis, limits are typed as values, such as `1` to `100`.
 - With panels, the limits apply to every panel, whether ranges are shared or not.
-- Axes that hold categories always show every category, so their limits are greyed out: the X axis of box, bar, paired and heatmap plots, and a heatmap's Y axis. On horizontal bars, the value limits are typed as Y and run along X. To leave categories out, use **Categories shown** (see **Plot types**).
+- Axes that hold categories always show every category, so their limits are greyed out: the X axis of box, bar, paired and heatmap plots, and the rows of heatmaps and timelines. On horizontal bars, the value limits are typed as Y and run along X. To leave categories out, use **Categories shown** (see **Plot types**).
 - A map shows the typed area in full and centred, widening one side to keep its true proportions.
 
 ## Lines and gaps

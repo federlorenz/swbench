@@ -399,12 +399,15 @@ impl ExportRecord {
         // Rows counted by group have blank groups left out, and with blanks
         // shown only those of the column that counts once.
         let counts = general.counts_rows();
+        let timeline = general.plot_type == PlotType::Timeline;
         let groups = plot.groups.iter().filter(|_| counts && !general.no_answer);
         for field in general
             .x
             .iter()
-            .chain(&general.rows)
-            .chain(&general.y)
+            // A timeline names a row of blanks "Missing", and has no values.
+            .chain(general.rows.iter().filter(|_| !timeline))
+            .chain(general.y.iter().filter(|_| !timeline))
+            .chain(general.state.iter().filter(|_| timeline))
             .chain(general.unit())
             .chain(general.interval())
             .filter(|field| !(counts && general.no_answer) || general.unit() == Some(*field))
@@ -1320,6 +1323,7 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
         PlotType::Map => ["Longitude", "Latitude", "Rows"],
         PlotType::Box | PlotType::Bar => ["Categories", "Values", "Rows"],
         PlotType::Estimates => ["Rows named by", "Estimates", "Rows"],
+        PlotType::Timeline => ["Time", "Values", "Rows"],
         PlotType::Histogram => ["X", "Values", "Rows"],
         _ => ["X", "Y", "Rows"],
     };
@@ -1327,7 +1331,12 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
     if plot_type != PlotType::Histogram {
         columns(x, &general.x);
     }
-    columns(y, &general.y);
+    if plot_type == PlotType::Timeline {
+        columns("State", &general.state);
+        columns("Monitor", &general.monitor);
+    } else {
+        columns(y, &general.y);
+    }
     columns(rows, &general.rows);
     if plot_type == PlotType::Map {
         columns("Coloured by", &general.color);
@@ -1435,6 +1444,20 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
             ));
             if components.stacks_bars() {
                 lines.push("Groups are stacked".into());
+            }
+        }
+        PlotType::Timeline => {
+            lines.push(format!(
+                "Each reading's state lasts until its source's next one, unless that comes after \
+                 more than {}: then it lasts the source's usual time between readings, and what \
+                 follows is blank",
+                match general.gap_minutes {
+                    Some(minutes) => counted(minutes as usize, "minute"),
+                    None => "twice the source's usual time between readings".into(),
+                }
+            ));
+            if components.day_rows {
+                lines.push("One row for each day, over its hours".into());
             }
         }
         PlotType::Estimates => {
@@ -1631,7 +1654,7 @@ fn plot_lines(plot: &PlotSettings, [log_x, log_y]: [bool; 2]) -> Vec<String> {
             &axes.y_min,
             &axes.y_max,
             log_y,
-            plot_type != PlotType::Heatmap,
+            !matches!(plot_type, PlotType::Heatmap | PlotType::Timeline),
         ),
         (
             "Colour",

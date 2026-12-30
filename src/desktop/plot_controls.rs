@@ -18,8 +18,8 @@ use crate::{
         ErrorBand, ErrorBars, EventSettings, EventSource, HistogramBasis, HistogramLayout,
         HistogramScale, HistogramView, LegendPosition, LineStyle, MapMarks, NoEffect, PairSummary,
         PlotAxes, PlotComponents, PlotEdit, PlotGeneral, PlotLegend, PlotReferences, PlotSettings,
-        PlotType, PlotVisual, ReferenceAxis, ReferenceLine, RowShare, ScatterFit, ScatterMarks,
-        ScatterView, SizeUnit,
+        PlotType, PlotVisual, ReferenceAxis, ReferenceLine, RowOrder, RowShare, ScatterFit,
+        ScatterMarks, ScatterView, SizeUnit,
     },
     table_view::{Percentile, TableEdit},
 };
@@ -465,6 +465,10 @@ impl Controls {
             self.estimates(ui, columns, picks, plot_type != before);
             return;
         }
+        if plot_type == PlotType::Timeline {
+            self.timeline(ui, columns, picks);
+            return;
+        }
         if plot_type == PlotType::Events {
             required_picker(
                 ui,
@@ -501,6 +505,7 @@ impl Controls {
             | PlotType::Paired
             | PlotType::Events
             | PlotType::Estimates
+            | PlotType::Timeline
             | PlotType::Map => {}
             PlotType::Box | PlotType::Bar => {
                 if plot_type == PlotType::Bar && self.bars_of_rows(ui, columns, picks) {
@@ -679,6 +684,78 @@ impl Controls {
                  many.",
             );
         true
+    }
+
+    /// The columns of a timeline, and how long a silence is no gap.
+    fn timeline(&mut self, ui: &mut egui::Ui, columns: &Columns<'_>, picks: &mut Picks<'_>) {
+        let general = &mut self.draft.general;
+        required_picker(
+            ui,
+            picks,
+            "Time (X axis)",
+            columns.matching(|kind| kind == FieldKind::Timestamp),
+            &mut general.x,
+        );
+        multi_picker(
+            ui,
+            picks,
+            "Rows",
+            columns.matching(|_| true),
+            &mut general.rows,
+        );
+        ui.weak(
+            "One row for each value, or combination of values, of any columns: household, \
+             monitor, stove, village.",
+        );
+        required_picker(
+            ui,
+            picks,
+            "State (colour)",
+            columns.matching(|kind| !matches!(kind, FieldKind::Timestamp | FieldKind::Duration)),
+            &mut general.state,
+        );
+        ui.weak(
+            "Text, yes or no, or a few codes. Make a number into states first, with a \
+             calculated column such as if(pm25 > 35, \"high\", \"low\").",
+        );
+        optional_picker(
+            ui,
+            picks,
+            "Monitor",
+            "Each file or identifier",
+            columns.matching(|_| true),
+            &mut general.monitor,
+        );
+        ui.weak(
+            "What each reading is from. Choose its column if one file holds the readings of \
+             several monitors, or their states would run into each other.",
+        );
+        let mut typed = general.gap_minutes.is_some();
+        if ui
+            .checkbox(&mut typed, "Set how long a silence is a gap")
+            .on_hover_text(
+                "A state lasts until its monitor's next reading. After a gap it does not: the \
+                 time is left blank.",
+            )
+            .changed()
+        {
+            general.gap_minutes = typed.then_some(60);
+        }
+        match &mut general.gap_minutes {
+            Some(minutes) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Longer than");
+                    ui.add(
+                        egui::DragValue::new(minutes)
+                            .range(PlotGeneral::GAP_MINUTES)
+                            .suffix(" min"),
+                    );
+                });
+            }
+            None => {
+                ui.weak("Unticked, a gap is longer than twice the monitor's usual time between readings.");
+            }
+        }
     }
 
     /// The columns of an estimates plot. Choosing the estimate finds its
@@ -918,10 +995,11 @@ fn axes_controls(
     axes: &mut PlotAxes,
 ) {
     let numeric_x = !plot_type.categorical_x();
-    let numeric_y = plot_type != PlotType::Heatmap;
-    let x_hint = match plot_type {
-        PlotType::Line if time_x => "2026-03-01 06:30",
-        _ => "automatic",
+    let numeric_y = !matches!(plot_type, PlotType::Heatmap | PlotType::Timeline);
+    let dated = matches!(plot_type, PlotType::Line | PlotType::Timeline) && time_x;
+    let x_hint = match dated {
+        true => "2026-03-01 06:30",
+        false => "automatic",
     };
     let width = (ui.available_width() - 70.0).max(80.0);
     let field = |ui: &mut egui::Ui, enabled: bool, label: &str, value: &mut String, hint: &str| {
@@ -953,7 +1031,10 @@ fn axes_controls(
                 field(ui, numeric_y, "Y to", &mut axes.y_max, "automatic");
             }
         });
-    if plot_type == PlotType::Line && time_x {
+    if plot_type == PlotType::Timeline && !time_x {
+        ui.weak("Hours of the day, from 0 to 24.");
+    }
+    if dated {
         ui.weak("Times are dates such as 2026-03-01, optionally with a time.");
     }
     if plot_type == PlotType::Map {
@@ -998,8 +1079,12 @@ fn axes_controls(
         egui::Checkbox::new(&mut axes.share_x, "Share X range"),
     )
     .on_disabled_hover_text("Categories always show in full.");
-    ui.checkbox(&mut axes.share_y, "Share Y range")
-        .on_hover_text("Off, each panel fits its own readings. Typed limits apply to every panel.");
+    ui.add_enabled(
+        plot_type != PlotType::Timeline,
+        egui::Checkbox::new(&mut axes.share_y, "Share Y range"),
+    )
+    .on_hover_text("Off, each panel fits its own readings. Typed limits apply to every panel.")
+    .on_disabled_hover_text("Each panel has the rows of its own readings.");
 }
 
 /// Lines and shaded ranges at fixed values, such as guideline levels.
@@ -1032,7 +1117,9 @@ fn references_controls(
                     }
                 });
             let hint = match (line.axis, plot_type) {
-                (ReferenceAxis::X, PlotType::Line) if time_x => "2026-03-01 06:30",
+                (ReferenceAxis::X, PlotType::Line | PlotType::Timeline) if time_x => {
+                    "2026-03-01 06:30"
+                }
                 _ => "15",
             };
             egui::Grid::new("reference_values")
@@ -1417,6 +1504,51 @@ fn map_overlay_controls(ui: &mut egui::Ui, overlays: &mut Vec<MapOverlay>) {
     );
 }
 
+/// What a timeline tells beside its picture: its gaps, and where a row's
+/// sources disagree or fall silent.
+fn timeline_notes(ui: &mut egui::Ui, told: &crate::line_plot::Told) {
+    let lasting = crate::length::rough;
+    if let Some((least, most)) = told.gap {
+        ui.weak(match least == most {
+            true => format!("Silences longer than {} are left blank.", lasting(least)),
+            false => format!(
+                "Silences longer than {} to {}, by monitor, are left blank.",
+                lasting(least),
+                lasting(most)
+            ),
+        });
+    }
+    let of_all = |time: i64| 100.0 * time as f64 / told.known.max(1) as f64;
+    if told.several > 0 {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            format!(
+                "More than one state at once for {} ({:.1}% of the time shown): some rows hold \
+                 several monitors that disagree. Add a column to Rows, such as the household \
+                 or the monitor, to tell them apart.",
+                lasting(told.several),
+                of_all(told.several)
+            ),
+        );
+    }
+    if told.partly > 0 {
+        ui.weak(format!(
+            "Thin blocks, {} ({:.1}%): some of the row's monitors were silent.",
+            lasting(told.partly),
+            of_all(told.partly)
+        ));
+    }
+    if told.blank > 0 {
+        ui.weak(format!(
+            "{} with a blank state, left blank.",
+            match told.blank {
+                1 => "1 reading".to_owned(),
+                readings => format!("{readings} readings"),
+            }
+        ));
+    }
+}
+
 /// What a plot that counts rows leaves out, and why its bars do not stack.
 fn counted_notes(
     general: &PlotGeneral,
@@ -1618,6 +1750,28 @@ fn components_controls(
         });
     };
     match plot_type {
+        PlotType::Timeline => {
+            ui.checkbox(&mut components.day_rows, "One row for each day")
+                .on_hover_text(
+                    "Over the hours from 0 to 24, to see whether something happens at the same \
+                     time every day",
+                );
+            if components.day_rows {
+                ui.weak("Best for one household at a time: filter to it, or give each a panel.");
+            } else {
+                choose(
+                    ui,
+                    "Order of rows",
+                    &mut components.row_order,
+                    RowOrder::ALL,
+                    RowOrder::label,
+                );
+            }
+            ui.weak(
+                "A state's colour is set under Style › Series. A spell too short to see is \
+                 drawn one pixel wide, on top of longer ones.",
+            );
+        }
         PlotType::Events => {
             let events = &mut components.events;
             choose(
@@ -2513,19 +2667,26 @@ impl Desktop {
             .ok()
             .map(|(fields, kinds)| validate_plot(fields, kinds, &controls.applied))
             .unwrap_or_default();
-        // Whether the line plot's X axis is time, or numbers such as calendar parts.
-        let time_x = state
-            .selected_columns(revision)
-            .ok()
-            .map(|(fields, kinds)| {
-                controls.applied.general.x.iter().all(|x| {
-                    fields
-                        .iter()
-                        .position(|field| field == x)
-                        .is_some_and(|index| kinds[index] == FieldKind::Timestamp)
+        // Whether the plot's X axis is time, or numbers such as calendar parts
+        // or a timeline's hours of the day.
+        let of_days = controls.applied.general.plot_type == PlotType::Timeline
+            && controls.applied.components.day_rows;
+        let told = display
+            .told(view)
+            .filter(|_| controls.applied.general.plot_type == PlotType::Timeline);
+        let time_x = !of_days
+            && state
+                .selected_columns(revision)
+                .ok()
+                .map(|(fields, kinds)| {
+                    controls.applied.general.x.iter().all(|x| {
+                        fields
+                            .iter()
+                            .position(|field| field == x)
+                            .is_some_and(|index| kinds[index] == FieldKind::Timestamp)
+                    })
                 })
-            })
-            .unwrap_or(true);
+                .unwrap_or(true);
         let band_problem = state
             .selected_columns(revision)
             .ok()
@@ -2609,6 +2770,9 @@ impl Desktop {
                 };
                 for problem in problems {
                     ui.colored_label(ui.visuals().error_fg_color, problem);
+                }
+                if let Some(told) = told.filter(|_| section == General) {
+                    timeline_notes(ui, &told);
                 }
                 ui.add_enabled_ui(idle, |ui| {
                     let edit = if section == Legend {
@@ -2814,7 +2978,11 @@ impl Desktop {
                         ui.separator();
                         let context = style_editor::StyleContext {
                             plot_type: applied.general.plot_type,
-                            time_x: time_x && applied.general.plot_type == PlotType::Line,
+                            time_x: time_x
+                                && matches!(
+                                    applied.general.plot_type,
+                                    PlotType::Line | PlotType::Timeline
+                                ),
                             shared_date: applied.visual.concise_dates && applied.visual.date_offset,
                             legend: applied.legend.show,
                             panels: applied.panel_variables().next().is_some(),

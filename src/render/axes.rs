@@ -80,6 +80,8 @@ pub fn axis_titles(
         // A histogram's X axis holds the readings.
         PlotType::Histogram => plot.y_label(),
         PlotType::Events => "Minutes from event start".to_owned(),
+        PlotType::Timeline if components.day_rows => "Time of day".to_owned(),
+        PlotType::Timeline => single(&plot.general.x, "Datetime"),
         PlotType::Map => single(&plot.general.x, "Longitude"),
     };
     // A heatmap's colour bar is titled with what the colours show; a map's
@@ -123,7 +125,10 @@ pub fn axis_titles(
             automatic_x,
         )
     };
-    let y_label = y_axis_title(plot, components, axes, style);
+    let y_label = match y_axis_title(plot, components, axes, style) {
+        empty if empty.is_empty() => geometry.row_title.clone(),
+        title => title,
+    };
     // Titles go with what they name: on its side, a bar plot's values are
     // titled along X and its categories up Y.
     let (x, y) = if horizontal {
@@ -341,6 +346,10 @@ pub fn x_ticks(
             let (ticks, minor, labels) = numeric_ticks(x_min, x_max, format_x, fits);
             (ticks, minor, labels, None)
         }
+        XAxis::Hours => {
+            let (ticks, minor, labels) = hour_ticks(x_min, x_max, fits);
+            (ticks, minor, labels, None)
+        }
         XAxis::Named(names) => {
             // Every name that fits: every one, else every second…
             let shown: Vec<_> = names
@@ -382,6 +391,52 @@ pub fn x_ticks(
             (ticks, Vec::new(), labels, None)
         }
     }
+}
+
+/// Ticks at clock times over the hours of a day, as many as fit, and minor
+/// ones between them: from every 12 hours to every minute.
+fn hour_ticks(
+    low: f64,
+    high: f64,
+    fits: &dyn Fn(&[f64], &[String]) -> bool,
+) -> (Vec<f64>, Vec<f64>, Vec<String>) {
+    // In minutes, each with its minor step.
+    const STEPS: [(i32, i32); 11] = [
+        (1, 1),
+        (5, 1),
+        (10, 5),
+        (15, 5),
+        (30, 10),
+        (60, 30),
+        (120, 60),
+        (180, 60),
+        (240, 60),
+        (360, 120),
+        (720, 180),
+    ];
+    let every = |step: i32| -> Vec<i32> {
+        let first = (low * 60.0 / f64::from(step)).ceil() as i32;
+        let last = (high * 60.0 / f64::from(step)).floor() as i32;
+        (first..=last).map(|tick| tick * step).collect()
+    };
+    let hours =
+        |ticks: &[i32]| -> Vec<f64> { ticks.iter().map(|&tick| f64::from(tick) / 60.0).collect() };
+    let labels = |ticks: &[i32]| -> Vec<String> {
+        ticks
+            .iter()
+            .map(|tick| format!("{:02}:{:02}", tick.div_euclid(60), tick.rem_euclid(60)))
+            .collect()
+    };
+    // No more than about a dozen, as on other axes.
+    let (step, minor) = STEPS
+        .into_iter()
+        .find(|&(step, _)| {
+            let ticks = every(step);
+            ticks.len() <= 13 && fits(&hours(&ticks), &labels(&ticks))
+        })
+        .unwrap_or(STEPS[STEPS.len() - 1]);
+    let ticks = every(step);
+    (hours(&ticks), hours(&every(minor)), labels(&ticks))
 }
 
 /// What drawing a panel's axes needs, once its plotting box is known.

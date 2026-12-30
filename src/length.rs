@@ -99,9 +99,36 @@ pub(crate) fn source_timing(
     Ok(timing(times, sampling_ms, median_gap))
 }
 
+/// A length of time in its two largest units, for a sentence: `2 min`,
+/// `1 h 30 min`, `3 days 4 h`.
+pub fn rough(millis: i64) -> String {
+    const UNITS: [(i64, &str); 4] = [
+        (86_400_000, "day"),
+        (3_600_000, "h"),
+        (60_000, "min"),
+        (1_000, "s"),
+    ];
+    let Some(largest) = UNITS.iter().position(|(size, _)| millis >= *size) else {
+        return format!("{millis} ms");
+    };
+    let mut rest = millis;
+    let mut parts = Vec::new();
+    for &(size, unit) in UNITS.iter().skip(largest).take(2) {
+        let count = rest / size;
+        rest %= size;
+        match (count, unit) {
+            (0, _) => {}
+            (2.., "day") => parts.push(format!("{count} days")),
+            _ => parts.push(format!("{count} {unit}")),
+        }
+    }
+    parts.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::calculate;
+    use super::rough;
 
     const S: i64 = 1000;
 
@@ -154,5 +181,19 @@ mod tests {
     fn median_option_single_timestamp_uses_one_schema_interval() {
         assert_eq!(calculate(times(&[7, 7]), Some(30 * S), true), Some(30 * S));
         assert_eq!(calculate(times(&[7]), None, true), Some(0));
+    }
+
+    #[test]
+    fn a_rough_length_has_two_units() {
+        for (millis, text) in [
+            (0, "0 ms"),
+            (120_000, "2 min"),
+            (5_400_000, "1 h 30 min"),
+            (86_400_000 + 60_000, "1 day"),
+            (3 * 86_400_000 + 4 * 3_600_000 + 5, "3 days 4 h"),
+            (90_000, "1 min 30 s"),
+        ] {
+            assert_eq!(rough(millis), text);
+        }
     }
 }

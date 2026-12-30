@@ -1,6 +1,7 @@
 //! Prepare grouped plot series from the same view used by the table: line
 //! paths, scatter points, or the values in each category for box, bar and
 //! histogram plots.
+mod timeline;
 use crate::{
     dataset::{FieldKind, Value},
     model::{catalog, DatasetColumns, Kind, Revision, Source, ELAPSED, IDENTIFIER},
@@ -11,6 +12,7 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use std::{collections::BTreeMap, path::Path};
+pub use timeline::{Spell, Timeline, Told, SEVERAL_STATES};
 
 #[derive(Default)]
 pub struct PlotIssues {
@@ -65,7 +67,7 @@ pub fn validate_plot(names: &[String], kinds: &[FieldKind], plot: &PlotSettings)
         PlotType::Box | PlotType::Bar => "text",
         PlotType::Histogram => "",
         PlotType::Heatmap | PlotType::Paired | PlotType::Estimates => "text, numeric or datetime",
-        PlotType::Events => "datetime",
+        PlotType::Events | PlotType::Timeline => "datetime",
     };
     let x_count = plot_type.x_columns();
     // Histograms ignore any X columns kept from another plot type.
@@ -171,6 +173,63 @@ pub fn validate_plot(names: &[String], kinds: &[FieldKind], plot: &PlotSettings)
                 .general
                 .push("Colour: select at most one column.".to_owned()),
         }
+    }
+    // A timeline's rows may be named by any columns, and any but times can
+    // hold its states.
+    if plot_type == PlotType::Timeline {
+        let range = PlotGeneral::GAP_MINUTES;
+        if plot
+            .general
+            .gap_minutes
+            .is_some_and(|gap| !range.contains(&gap))
+        {
+            issues.general.push(format!(
+                "A gap must be between {} and {} minutes.",
+                range.start(),
+                range.end()
+            ));
+        }
+        let named = [
+            ("Rows", &plot.general.rows),
+            ("Monitor", &plot.general.monitor),
+        ];
+        for (role, columns) in named {
+            for column in columns {
+                if kind(column).is_none() {
+                    issues.general.push(format!(
+                        "{role}: {column} is unavailable in the current view."
+                    ));
+                }
+            }
+        }
+        if plot.general.monitor.len() > 1 {
+            issues
+                .general
+                .push("Monitor: select at most one column.".to_owned());
+        }
+        match plot.general.state.as_slice() {
+            [] => issues
+                .general
+                .push("Select the column of states.".to_owned()),
+            [column] => match kind(column) {
+                None => issues.general.push(format!(
+                    "State: {column} is unavailable in the current view."
+                )),
+                Some(FieldKind::Timestamp | FieldKind::Duration) => issues.general.push(format!(
+                    "State: {column} holds times, not states such as cooking and idle."
+                )),
+                _ => {}
+            },
+            _ => issues.general.push("State: select one column.".to_owned()),
+        }
+        for column in &plot.groups {
+            if kind(column).is_none() {
+                issues
+                    .grouping
+                    .push(format!("{column} is unavailable in the current view."));
+            }
+        }
+        return issues;
     }
     // An events plot's marker column may hold any kind of value.
     if plot_type == PlotType::Events {
@@ -322,6 +381,8 @@ pub enum SeriesData {
     Estimates(Vec<Estimate>),
     /// The rows a bar plot counts.
     Counted(Counted),
+    /// A state's spells in a timeline.
+    Timeline(Timeline),
 }
 
 /// The rows, or what is to count once such as households, in each category
@@ -412,6 +473,7 @@ impl SeriesData {
                 .map(|path| size_of::<Vec<()>>() + path.len() * size_of::<(f64, Option<f64>)>())
                 .sum(),
             Self::Points(points) => points.len() * size_of::<(f64, f64)>(),
+            Self::Timeline(timeline) => timeline.spells.len() * size_of::<Spell>(),
             Self::Colored(colored) => colored.points.len() * size_of::<(f64, f64, f64)>(),
             Self::Map(points) => points.len() * size_of::<MapPoint>(),
             Self::Estimates(estimates) => estimates
@@ -702,7 +764,8 @@ impl LineIdentity {
         // Several box or bar X columns combine into one category axis.
         let several_x =
             general.x.len() > 1 && matches!(general.plot_type, PlotType::Line | PlotType::Scatter);
-        match (several_x, general.y.len() > 1) {
+        let several_y = general.y.len() > 1 && general.plot_type != PlotType::Timeline;
+        match (several_x, several_y) {
             (true, true) => parts.push(format!(
                 "{} vs {}",
                 axis_label(&self.y),
@@ -757,6 +820,9 @@ pub fn prepare_plot(
     let events = plot.general.plot_type == PlotType::Events;
     if plot.general.plot_type == PlotType::Map {
         return prepare_map(workspace, revision, table, plot, &view.available);
+    }
+    if plot.general.plot_type == PlotType::Timeline {
+        return timeline::prepare(workspace, revision, table, plot, &view.available);
     }
     if plot.general.plot_type == PlotType::Estimates {
         return prepare_estimates(workspace, revision, table, plot);
@@ -1920,6 +1986,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: [status.into(), "room".into()].into(),
             ..PlotSettings::default()
@@ -2114,6 +2183,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -2255,6 +2327,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: ["room".to_owned()].into(),
             ..PlotSettings::default()
@@ -2322,6 +2397,9 @@ mod tests {
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             groups: groups.iter().map(|group| group.to_string()).collect(),
             ..PlotSettings::default()
@@ -2363,6 +2441,9 @@ mod tests {
                     no_answer: false,
                     color: Vec::new(),
                     point_color: Vec::new(),
+                    state: Vec::new(),
+                    monitor: Vec::new(),
+                    gap_minutes: None,
                 },
                 ..PlotSettings::default()
             },
@@ -2481,6 +2562,9 @@ mod tests {
                     no_answer: false,
                     color: Vec::new(),
                     point_color: Vec::new(),
+                    state: Vec::new(),
+                    monitor: Vec::new(),
+                    gap_minutes: None,
                 },
                 ..PlotSettings::default()
             };
@@ -2514,6 +2598,9 @@ mod tests {
             no_answer: false,
             color: Vec::new(),
             point_color: Vec::new(),
+            state: Vec::new(),
+            monitor: Vec::new(),
+            gap_minutes: None,
         };
         assert_eq!(identity.label(&general(PlotType::Box)), "pm");
         assert_eq!(identity.label(&general(PlotType::Scatter)), "room");
@@ -2593,6 +2680,9 @@ sampling_seconds = 120
                 no_answer: false,
                 color: Vec::new(),
                 point_color: Vec::new(),
+                state: Vec::new(),
+                monitor: Vec::new(),
+                gap_minutes: None,
             },
             ..PlotSettings::default()
         };

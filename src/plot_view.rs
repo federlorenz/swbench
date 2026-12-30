@@ -28,10 +28,16 @@ pub enum PlotType {
     /// arm's mean and 95% confidence interval or a model's coefficients: a
     /// forest plot. `y` holds the estimate, `low` and `high` the ends.
     Estimates,
+    /// The states of households, monitors or anything else over time, such as
+    /// cooking or idle: a row for each value of `rows` (any columns), with a
+    /// block for each spell of `state` along the time in `x`, and gaps in the
+    /// readings left blank. A number is made into states first, as in
+    /// `if(pm25 > 35, "high", "low")`.
+    Timeline,
 }
 
 impl PlotType {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Line,
         Self::Box,
         Self::Scatter,
@@ -42,6 +48,7 @@ impl PlotType {
         Self::Events,
         Self::Map,
         Self::Estimates,
+        Self::Timeline,
     ];
 
     pub fn label(self) -> &'static str {
@@ -56,6 +63,7 @@ impl PlotType {
             Self::Events => "Events",
             Self::Map => "Map",
             Self::Estimates => "Estimates",
+            Self::Timeline => "Timeline",
         }
     }
 
@@ -68,7 +76,7 @@ impl PlotType {
             Self::Histogram => false,
             Self::Heatmap | Self::Paired | Self::Estimates => heatmap_axis(kind),
             // Events are found along time.
-            Self::Events => kind == FieldKind::Timestamp,
+            Self::Events | Self::Timeline => kind == FieldKind::Timestamp,
         }
     }
 
@@ -100,7 +108,7 @@ impl PlotType {
         match self {
             Self::Line | Self::Scatter | Self::Estimates => 1..=usize::MAX,
             Self::Box | Self::Bar => 0..=usize::MAX,
-            Self::Heatmap | Self::Paired | Self::Events | Self::Map => 1..=1,
+            Self::Heatmap | Self::Paired | Self::Events | Self::Map | Self::Timeline => 1..=1,
             Self::Histogram => 0..=0,
         }
     }
@@ -380,6 +388,14 @@ choice! {
 }
 
 choice! {
+    /// The order of a timeline's rows, from the top.
+    RowOrder {
+        Name => "By name",
+        Start => "By first reading",
+    }
+}
+
+choice! {
     /// The order of a bar plot's categories.
     BarOrder {
         Categories => "Category order",
@@ -567,6 +583,12 @@ pub struct PlotComponents {
     pub hide_isolated: bool,
     /// Scatter points as they are, or as a Bland–Altman plot of agreement.
     pub scatter_view: ScatterView,
+    /// The order of a timeline's rows.
+    #[serde(skip_serializing_if = "is_default_choice")]
+    pub row_order: RowOrder,
+    /// Give each day of a timeline a row of its own, over the hours 0 to 24.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub day_rows: bool,
     /// Each scatter point, or how many fall in each cell of a grid, for
     /// plots with too many to tell apart.
     #[serde(skip_serializing_if = "is_default_choice")]
@@ -674,6 +696,8 @@ impl Default for PlotComponents {
             band_opacity: 20,
             hide_isolated: false,
             scatter_view: ScatterView::default(),
+            row_order: RowOrder::default(),
+            day_rows: false,
             scatter_marks: ScatterMarks::default(),
             density_cells: DENSITY_CELLS,
             log_density: false,
@@ -887,7 +911,8 @@ impl PlotComponents {
             | PlotType::Box
             | PlotType::Scatter
             | PlotType::Histogram
-            | PlotType::Estimates => false,
+            | PlotType::Estimates
+            | PlotType::Timeline => false,
         }
     }
 
@@ -1020,7 +1045,8 @@ pub struct PlotGeneral {
     #[serde(default, deserialize_with = "axis_columns")]
     pub y: Vec<String>,
     /// A heatmap's row column (its Y axis), or a paired plot's pairs (one
-    /// line each); `y` holds the values.
+    /// line each); `y` holds the values. Or a timeline's rows, named by any
+    /// number of columns.
     #[serde(
         default,
         deserialize_with = "axis_columns",
@@ -1096,9 +1122,32 @@ pub struct PlotGeneral {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub point_color: Vec<String>,
+    /// A timeline's column of states: text, yes or no, or a few codes.
+    #[serde(
+        default,
+        deserialize_with = "axis_columns",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub state: Vec<String>,
+    /// In a timeline, the column that names what each reading is from, such as
+    /// a monitor, where one file holds several. Empty to go by identifier, or
+    /// by file.
+    #[serde(
+        default,
+        deserialize_with = "axis_columns",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub monitor: Vec<String>,
+    /// In a timeline, how many minutes a source can be silent before the
+    /// time is left blank. None for twice its usual time between readings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_minutes: Option<u32>,
 }
 
 impl PlotGeneral {
+    /// How long a timeline's silence can be set to, up to 30 days.
+    pub const GAP_MINUTES: std::ops::RangeInclusive<u32> = 1..=43_200;
+
     /// The column whose values colour a scatter plot's points.
     pub fn point_color(&self) -> Option<&String> {
         (self.plot_type == PlotType::Scatter)
@@ -1122,7 +1171,10 @@ impl PlotGeneral {
 
     /// Whether there is anything to plot: a plot not yet set up has no `y`.
     pub fn is_set(&self) -> bool {
-        !self.y.is_empty() || self.counts_rows()
+        match self.plot_type {
+            PlotType::Timeline => !self.state.is_empty(),
+            _ => !self.y.is_empty() || self.counts_rows(),
+        }
     }
 
     /// Whether X takes a column of this kind.
@@ -1473,6 +1525,7 @@ impl PlotAxes {
             | PlotType::Paired
             | PlotType::Events
             | PlotType::Estimates
+            | PlotType::Timeline
             // Maps keep degrees on both axes.
             | PlotType::Map => false,
         }
@@ -1481,16 +1534,20 @@ impl PlotAxes {
     /// Whether a plot type's Y axis can take a log scale: all but a
     /// heatmap's rows.
     pub fn y_log_applies(plot_type: PlotType) -> bool {
-        !matches!(plot_type, PlotType::Heatmap | PlotType::Map)
+        !matches!(
+            plot_type,
+            PlotType::Heatmap | PlotType::Map | PlotType::Timeline
+        )
     }
 
     /// The X limits for a plot type: times for line plots over datetimes
-    /// (`time_x`); numbers for other line plots, scatter plots, histograms,
+    /// and timelines over datetimes (`time_x`); numbers for other line plots, scatter plots, histograms,
     /// event plots (minutes from each start) and maps (longitude); none for
     /// categories. On a log scale, log10 of the typed values.
     pub fn x_limits(&self, plot_type: PlotType, time_x: bool) -> anyhow::Result<Limits> {
         let time = match plot_type {
-            PlotType::Line => time_x,
+            // A timeline of days runs over the hours of the day.
+            PlotType::Line | PlotType::Timeline => time_x,
             // Events run over minutes from their start.
             PlotType::Scatter | PlotType::Histogram | PlotType::Events | PlotType::Map => false,
             PlotType::Box
@@ -1507,10 +1564,10 @@ impl PlotAxes {
         Self::limits("Y", &self.y_min, &self.y_max, false)
     }
 
-    /// The Y limits for a plot type: none for a heatmap's rows, which show
+    /// The Y limits for a plot type: none for named rows, which show
     /// in full; log10 of the typed values on a log scale.
     pub fn y_limits_for(&self, plot_type: PlotType) -> anyhow::Result<Limits> {
-        if plot_type == PlotType::Heatmap {
+        if matches!(plot_type, PlotType::Heatmap | PlotType::Timeline) {
             return Ok((None, None));
         }
         let log = self.y_log && Self::y_log_applies(plot_type);
@@ -1618,6 +1675,8 @@ impl ReferenceLine {
             return Ok(None);
         }
         let (axis, time) = match self.axis {
+            // Named rows have no values to draw a line at.
+            ReferenceAxis::Y if plot_type == PlotType::Timeline => return Ok(None),
             ReferenceAxis::Y => ("Y", false),
             ReferenceAxis::X => match plot_type {
                 PlotType::Box
@@ -1625,7 +1684,7 @@ impl ReferenceLine {
                 | PlotType::Heatmap
                 | PlotType::Paired
                 | PlotType::Estimates => return Ok(None),
-                PlotType::Line => ("X", time_x),
+                PlotType::Line | PlotType::Timeline => ("X", time_x),
                 PlotType::Scatter | PlotType::Histogram | PlotType::Events | PlotType::Map => {
                     ("X", false)
                 }
@@ -2123,6 +2182,37 @@ mod tests {
         components.validate().unwrap();
         components.trend_span = 4;
         assert!(components.validate().is_err());
+    }
+
+    #[test]
+    fn a_timeline_saves_only_what_it_sets() {
+        let components = serde_json::to_value(PlotComponents::default()).unwrap();
+        let general = serde_json::to_value(PlotGeneral::default()).unwrap();
+        for (saved, name) in [
+            (&components, "day_rows"),
+            (&components, "row_order"),
+            (&general, "state"),
+            (&general, "monitor"),
+            (&general, "gap_minutes"),
+        ] {
+            assert!(saved.get(name).is_none(), "{name}");
+        }
+        let timeline: PlotGeneral = serde_json::from_value(serde_json::json!({
+            "plot_type": "timeline", "x": "timestamp", "y": [],
+            "rows": ["household", "stove"], "state": "use", "gap_minutes": 30,
+        }))
+        .unwrap();
+        assert!(timeline.is_set());
+        assert_eq!(timeline.state, ["use"]);
+        assert_eq!(timeline.gap_minutes, Some(30));
+        // Over the day its limits are hours, and over time they are dates.
+        let axes = PlotAxes {
+            x_min: "6.5".into(),
+            ..PlotAxes::default()
+        };
+        let limits = |time| axes.x_limits(PlotType::Timeline, time);
+        assert_eq!(limits(false).unwrap(), (Some(6.5), None));
+        assert!(limits(true).is_err());
     }
 
     #[test]
