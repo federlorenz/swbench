@@ -369,6 +369,7 @@ impl Desktop {
                     components: &settings.components,
                     axes: &settings.axes,
                     references: &settings.references,
+                    notes: &settings.notes,
                     style: &style,
                 };
                 render_bitmap(
@@ -869,6 +870,7 @@ fn export_map(
                 components: &settings.components,
                 axes: &settings.axes,
                 references: &settings.references,
+                notes: &settings.notes,
                 style: &style,
             },
             format,
@@ -981,6 +983,7 @@ mod tests {
                 components: &settings.components,
                 axes: &settings.axes,
                 references: &settings.references,
+                notes: &settings.notes,
                 style: &style,
             },
             96.0,

@@ -195,7 +195,7 @@ demo's views or how plots are drawn, draw them again with
    `%APPDATA%\SWBench` on Windows, or the file named by
    `SWBENCH_SETTINGS`). The right sidebar shows the
    **General** and **Grouping** (What is plotted), **Axes**, **Reference
-   lines** and **Legend** (Axes and legend), and **Visual**, **Canvas**,
+   lines**, **Notes** and **Legend** (Axes and legend), and **Visual**, **Canvas**,
    **Components**, **Panel** and **Style** (Look) sections, in **Table** mode
    as well as **Plot** mode; with the table shown,
    **Show plot** at its top switches to the plot. Use **General** to choose a plot type and
@@ -681,6 +681,28 @@ demo's views or how plots are drawn, draw them again with
    automatic axis range to stay in view, ranges lie beneath the gridlines,
    and lines are drawn over the data. Reference lines are a plot step, so
    they are undone, saved and exported with the other steps.
+   **Notes** writes text on the plot, over everything else on it, on every
+   plot type. A note **At a data position** has an X and a Y value, each
+   written as its axis writes it: a number, a date and time, a clock time on
+   a timeline of days, or a category's or row's name, in the data's wording or
+   that typed under **Style**, in capitals or not (where a name repeats along
+   the axis, the first is taken). Its text goes on one of eight sides, a
+   **Distance** away in pixels (6, or 32 with an arrow, unless set), or on
+   the position itself, and **Arrow** draws an arrow from the text to just
+   short of the position. Text that would leave the plotting box is moved
+   back inside it, or to the opposite side where it would then cover its own
+   position. A note **Anywhere on the plot** has a share of the way across
+   from the left and down from the top, in percent; 0 and 100 are flush with
+   the edges, so the text is inside the box. Each note has a light
+   background, which can be turned off, and a font, size, colour and weight
+   under **Text look**; the arrow has the text's colour. In panels, a note is
+   on every panel, or on those with chosen values of the panel columns.
+   Unlike reference lines, notes do not widen the axes: one outside the axis
+   range, on no category there is, or whose value does not suit the axis is
+   left out of the plot, or of the panels where that is so, and the section
+   says why. Notes are a plot step, so they are undone, saved and exported
+   with the others; combined figures draw each plot's notes, and the export
+   record lists them.
    Use **Axes** to set axis limits (axis titles are set under **Style**).
    Leave a field empty to keep it automatic. Y limits are numbers; X limits
    are numbers for scatter plots and histograms, and dates such as
@@ -971,8 +993,8 @@ demo's views or how plots are drawn, draw them again with
      `\u00B2` or `\u{B2}` the character with that Unicode code, such as ²
      (`PM\u2082.\u2085` gives PM₂.₅). Any other backslash stays as typed.
      They work in the plot and figure titles, the axis titles, legend
-     labels, tick labels, panel titles typed in the panel designer and
-     reference line labels. Text of several lines takes the room it needs:
+     labels, tick labels, panel titles typed in the panel designer,
+     reference line labels and notes. Text of several lines takes the room it needs:
      the plot moves down below a title, an axis title or a row of tick
      labels of two lines, the legend's row grows, with the key centred on
      the lines, and the Y axis title's lines stack across, read upwards.

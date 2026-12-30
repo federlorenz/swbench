@@ -7,6 +7,9 @@ mod events;
 mod geometry;
 mod layout;
 mod map_marks;
+mod notes;
+#[cfg(test)]
+mod notes_drawn;
 #[cfg(test)]
 mod panel_grid;
 mod panel_painter;
@@ -30,6 +33,7 @@ pub mod styled;
 pub mod time_ticks;
 use geometry::geometry;
 pub use geometry::{ordered_categories, plot_categories};
+pub use notes::NoteDrawn;
 
 use self::{
     plot_legend::{LegendKey, LegendLayout},
@@ -41,10 +45,10 @@ use crate::{
     line_plot::{LineIdentity, PlotSeries as PreparedSeries, SeriesData},
     plot_style::{unescape, Dash, Marker, Palette, PlotStyle, SeriesStyle},
     plot_view::{
-        arrange_panels, typed_title, BarStatistic, HistogramView, LegendPosition, LineStyle,
-        NoEffect, PanelGrid, PanelKey, PanelRef, PlotAxes, PlotCanvas, PlotComponents, PlotGeneral,
-        PlotLegend, PlotReferences, PlotType, PlotVisual, Reference, ReferenceAxis, ReferenceLine,
-        RowShare, ScatterView, ShownStatistic,
+        arrange_panels, typed_title, AxisWords, BarStatistic, HistogramView, LegendPosition,
+        LineStyle, NoEffect, PanelGrid, PanelKey, PanelRef, PlotAxes, PlotCanvas, PlotComponents,
+        PlotGeneral, PlotLegend, PlotNotes, PlotReferences, PlotType, PlotVisual, Reference,
+        ReferenceAxis, ReferenceLine, RowShare, ScatterView, ShownStatistic,
     },
     query::display_view_cell,
     records,
@@ -629,7 +633,50 @@ struct Panel {
     /// The panel variables' values, which identify the panel in a designed
     /// order.
     values: Vec<serde_json::Value>,
+    /// The value it shows of each column that makes panels.
+    place: BTreeMap<String, serde_json::Value>,
     series: Vec<usize>,
+}
+
+/// The value of each of these columns, as a panel's place is written.
+fn panel_place<'a>(
+    values: impl Iterator<Item = (&'a String, &'a Value)>,
+) -> BTreeMap<String, serde_json::Value> {
+    values
+        .map(|(field, value)| (field.clone(), panel_value(value)))
+        .collect()
+}
+
+/// A column that makes panels, with each value it shows and its label.
+pub type PanelValues = (String, Vec<(serde_json::Value, String)>);
+
+/// The values that tell a plot's panels apart, for choosing among them.
+pub fn panel_values(plot: &PreparedPlot, variables: &[String]) -> Vec<PanelValues> {
+    let mut found: BTreeMap<&String, BTreeSet<&Value>> = BTreeMap::new();
+    for line in &plot.series {
+        if plot.general.plot_type == PlotType::Heatmap {
+            for (field, value) in line.identity.groups() {
+                found.entry(field).or_default().insert(value);
+            }
+        } else {
+            for field in variables {
+                let value = line.identity.group_value(field).unwrap_or(&Value::Missing);
+                found.entry(field).or_default().insert(value);
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|(field, values)| {
+            let label = |value: &Value| match value {
+                Value::Missing => "Missing".to_owned(),
+                value => display_view_cell(field, value.clone()),
+            };
+            let values = values.into_iter();
+            let labelled = values.map(|value| (panel_value(value), label(value)));
+            (field.clone(), labelled.collect())
+        })
+        .collect()
 }
 
 /// A table value as a panel's identity: the value itself, not its display.
@@ -657,6 +704,12 @@ fn heatmap_panels(series: &[PreparedSeries]) -> Vec<Panel> {
                     "measurement": line.identity.y()
                 })))
                 .collect(),
+            place: panel_place(
+                line.identity
+                    .groups()
+                    .iter()
+                    .map(|(field, value)| (field, value)),
+            ),
             series: vec![index],
         })
         .collect()
@@ -730,6 +783,7 @@ fn panels(series: &[PreparedSeries], variables: &[String]) -> Vec<Panel> {
         return vec![Panel {
             title: None,
             values: Vec::new(),
+            place: BTreeMap::new(),
             series: (0..series.len()).collect(),
         }];
     }
@@ -746,6 +800,7 @@ fn panels(series: &[PreparedSeries], variables: &[String]) -> Vec<Panel> {
         .map(|(values, series)| Panel {
             title: Some(values_title(variables.iter().zip(values.iter().copied()))),
             values: values.iter().map(|value| panel_value(value)).collect(),
+            place: panel_place(variables.iter().zip(values.iter().copied())),
             series,
         })
         .collect()
@@ -782,6 +837,7 @@ fn merged_rows(panels: &[Panel], columns: usize) -> Vec<Panel> {
         .map(|row| Panel {
             title: None,
             values: Vec::new(),
+            place: BTreeMap::new(),
             series: row.iter().flat_map(|panel| panel.series.clone()).collect(),
         })
         .collect()
@@ -838,10 +894,13 @@ fn panel_rows(plot: &PreparedPlot, variables: &[String], down: &[String]) -> Pan
     };
     let row_at: BTreeMap<&Place, usize> = rows.iter().copied().zip(0..).collect();
     let column_at: BTreeMap<&Place, usize> = columns.iter().copied().zip(0..).collect();
-    let mut panels: Vec<Panel> = (0..rows.len() * columns.len())
-        .map(|_| Panel {
+    let mut panels: Vec<Panel> = rows
+        .iter()
+        .flat_map(|row| columns.iter().map(move |column| (row, column)))
+        .map(|(row, column)| Panel {
             title: None,
             values: Vec::new(),
+            place: panel_place(row.0.iter().chain(&column.0).copied()),
             series: Vec::new(),
         })
         .collect();
@@ -974,6 +1033,8 @@ pub struct PanelLayout<'a> {
     /// Where to report each panel's drawn X and Y ranges, in plot units
     /// (log10 on a log axis), after typed limits and a map's proportions.
     pub drawn_ranges: Option<&'a std::cell::RefCell<Vec<DrawnRange>>>,
+    /// Where to report what became of each note.
+    pub notes: Option<&'a std::cell::RefCell<Vec<NoteDrawn>>>,
 }
 
 /// A panel's drawn X and Y ranges.
@@ -1079,6 +1140,7 @@ pub struct Figure<'a> {
     pub components: &'a PlotComponents,
     pub axes: &'a PlotAxes,
     pub references: &'a PlotReferences,
+    pub notes: &'a PlotNotes,
     pub style: &'a PlotStyle,
 }
 
@@ -1172,6 +1234,7 @@ impl ViewPlot {
             components: &settings.components,
             axes: &settings.axes,
             references: &settings.references,
+            notes: &settings.notes,
             style: &settings.style,
         }
     }
@@ -1199,6 +1262,7 @@ pub fn render_line(
         components: &PlotComponents::default(),
         axes: &PlotAxes::default(),
         references: &PlotReferences::default(),
+        notes: &PlotNotes::default(),
         style: &PlotStyle::default(),
     };
     render_bitmap(&figure, f64::from(visual.dpi))
@@ -2627,6 +2691,7 @@ fn draw_plot<DB: DrawingBackend>(
         components,
         axes,
         references,
+        notes: plot_notes,
         style,
     } = figure;
     let style: &PlotStyle = style;
@@ -3163,6 +3228,7 @@ fn draw_plot<DB: DrawingBackend>(
         if !panel_layout.marks_only && !panel_layout.measure_only {
             area.fill(&background).map_err(draw_error)?;
         }
+        let mut notes_drawn = vec![NoteDrawn::default(); plot_notes.notes.len()];
         // The top and bottom of the plotting boxes, which the colour bar spans.
         let mut plotted_rows = (i32::MAX, i32::MIN);
         let mut plotted_columns = (i32::MAX, i32::MIN);
@@ -3810,6 +3876,44 @@ fn draw_plot<DB: DrawingBackend>(
                     )?;
                 }
             }
+            // Notes lie over everything else on the panel.
+            let note_panel = notes::NotePanel {
+                area,
+                to_pixel: &to_pixel,
+                window,
+                x_axis: notes::NoteAxis::of_x(&geometry.x_axis, axes.x_log, &style.x_axis),
+                y_axis: notes::NoteAxis {
+                    names: rows_y.then_some(geometry.rows.as_slice()),
+                    words: AxisWords::Numbers,
+                    log: axes.y_log,
+                    style: &style.y_axis,
+                },
+                x_pixels: &x_pixels,
+                y_pixels: &y_pixels,
+                text_styles,
+                text_size: visual.tick_label_size,
+                background,
+                pixel_scale,
+            };
+            for (note, drawn) in plot_notes.notes.iter().zip(&mut notes_drawn) {
+                let here = |(field, value): (&String, &serde_json::Value)| {
+                    panel.place.get(field) == Some(value)
+                };
+                if !note.panel.iter().all(here) {
+                    continue;
+                }
+                drawn.panels += 1;
+                match note_panel.draw(note)? {
+                    Some(problem) => drawn.problem = Some(problem),
+                    None => drawn.shown += 1,
+                }
+            }
+        }
+        if let Some(report) = panel_layout.notes {
+            for note in notes_drawn.iter_mut().filter(|note| note.panels == 0) {
+                note.problem = Some("its panel is not shown".into());
+            }
+            report.replace(notes_drawn);
         }
         // The axis titles of panels in rows and columns, once each, centred on
         // them all.
@@ -4347,6 +4451,7 @@ mod tests {
             components: &PlotComponents::default(),
             axes: &PlotAxes::default(),
             references: &PlotReferences::default(),
+            notes: &PlotNotes::default(),
             style: &PlotStyle::default(),
         };
         // The canvas is 614 × 461 reference pixels: a screen with two pixels per
@@ -4529,6 +4634,7 @@ mod tests {
                     components: &settings.components,
                     axes: &settings.axes,
                     references: &settings.references,
+                    notes: &settings.notes,
                     style,
                 },
                 96.0,
@@ -4720,6 +4826,7 @@ mod tests {
                         components: &settings.components,
                         axes: &settings.axes,
                         references: &settings.references,
+                        notes: &settings.notes,
                         style,
                     },
                     96.0,
@@ -4906,6 +5013,7 @@ mod tests {
                     components: &settings.components,
                     axes: &settings.axes,
                     references: &settings.references,
+                    notes: &settings.notes,
                     style,
                 },
                 96.0,
@@ -5159,6 +5267,7 @@ mod tests {
                 components: &settings.components,
                 axes: &settings.axes,
                 references: &settings.references,
+                notes: &settings.notes,
                 style: &PlotStyle::default(),
             };
             let path = temp.path().join(format!("{name}.svg"));
@@ -5326,6 +5435,7 @@ mod tests {
             components: &settings.components,
             axes: &settings.axes,
             references: &settings.references,
+            notes: &settings.notes,
             style: &PlotStyle::default(),
         };
         let path = temp.path().join("exceedance.svg");
@@ -5525,6 +5635,7 @@ mod tests {
             components: &settings.components,
             axes: &settings.axes,
             references: &settings.references,
+            notes: &settings.notes,
             style: &PlotStyle::default(),
         };
         let path = temp.path().join("combinations.svg");
@@ -5652,6 +5763,7 @@ mod tests {
                 components: &settings.components,
                 axes: &settings.axes,
                 references: &settings.references,
+                notes: &settings.notes,
                 style: &PlotStyle::default(),
             };
             let path = temp.path().join(format!("{name}.svg"));
@@ -5850,6 +5962,7 @@ mod tests {
                 components: &look.components,
                 axes: &look.axes,
                 references: &look.references,
+                notes: &look.notes,
                 style: &style,
             };
             let image = render_bitmap(&figure, 96.0)?;
@@ -6050,6 +6163,7 @@ mod tests {
                 components: &look.components,
                 axes: &look.axes,
                 references: &look.references,
+                notes: &look.notes,
                 style: &style,
             };
             let image = render_bitmap(&figure, 96.0)?;
@@ -6127,6 +6241,7 @@ mod tests {
             components: &settings.components,
             axes: &settings.axes,
             references: &settings.references,
+            notes: &settings.notes,
             style,
         };
         let path = temp.path().join("plot.svg");
@@ -6181,6 +6296,7 @@ mod tests {
                 components: &settings.components,
                 axes: &settings.axes,
                 references: &settings.references,
+                notes: &settings.notes,
                 style,
             };
             render_bitmap(&figure, 96.0)?;
@@ -6274,6 +6390,7 @@ mod tests {
             components: &settings.components,
             axes: &settings.axes,
             references: &settings.references,
+            notes: &settings.notes,
             style: &style,
         };
         let image = render_bitmap(&figure, 96.0)?;
@@ -6399,6 +6516,7 @@ mod tests {
             components: &settings.components,
             axes: &settings.axes,
             references: &settings.references,
+            notes: &settings.notes,
             style: &PlotStyle::default(),
         };
         let path = temp.path().join("elapsed.svg");
@@ -6565,6 +6683,7 @@ mod tests {
                 components: &settings.components,
                 axes: &axes,
                 references: &settings.references,
+                notes: &settings.notes,
                 style: &PlotStyle::default(),
             };
             let path = temp.path().join(format!("events-{name}.svg"));
@@ -6719,6 +6838,7 @@ mod tests {
                 components: &settings.components,
                 axes: &axes,
                 references: &settings.references,
+                notes: &settings.notes,
                 style: &PlotStyle::default(),
             };
             let path = temp.path().join(format!("paired-{name}.svg"));
@@ -6858,6 +6978,7 @@ mod tests {
                 components: &components,
                 axes: &PlotAxes::default(),
                 references: &PlotReferences::default(),
+                notes: &PlotNotes::default(),
                 style: &PlotStyle::default(),
             };
             let image = render_bitmap(&figure, 96.0)?;
@@ -7124,6 +7245,7 @@ mod tests {
                     components,
                     axes,
                     references: &PlotReferences::default(),
+                    notes: &PlotNotes::default(),
                     style: &PlotStyle::default(),
                 },
                 96.0,
@@ -7181,6 +7303,7 @@ mod tests {
                     components: &components,
                     axes: &PlotAxes::default(),
                     references: &PlotReferences::default(),
+                    notes: &PlotNotes::default(),
                     style: &PlotStyle::default(),
                 },
                 96.0,
@@ -7270,6 +7393,7 @@ mod tests {
                 components: &components,
                 axes: &PlotAxes::default(),
                 references: &PlotReferences::default(),
+                notes: &PlotNotes::default(),
                 style: &PlotStyle::default(),
             },
             ExportFormat::Svg,
@@ -7392,6 +7516,7 @@ mod tests {
                     components: &components,
                     axes: &PlotAxes::default(),
                     references: &PlotReferences::default(),
+                    notes: &PlotNotes::default(),
                     style: &PlotStyle::default(),
                 },
                 96.0,
@@ -7513,6 +7638,7 @@ mod tests {
                         ..PlotAxes::default()
                     },
                     references: &PlotReferences::default(),
+                    notes: &PlotNotes::default(),
                     style: &PlotStyle::default(),
                 },
                 96.0,
@@ -7672,6 +7798,7 @@ mod tests {
                     components,
                     axes: &PlotAxes::default(),
                     references,
+                    notes: &PlotNotes::default(),
                     style: &PlotStyle::default(),
                 },
                 96.0,
@@ -7733,6 +7860,7 @@ mod tests {
                     components: &PlotComponents::default(),
                     axes: &PlotAxes::default(),
                     references,
+                    notes: &PlotNotes::default(),
                     style: &PlotStyle::default(),
                 },
                 96.0,
@@ -7810,6 +7938,7 @@ mod tests {
                         components: &settings.components,
                         axes: &settings.axes,
                         references: &settings.references,
+                        notes: &settings.notes,
                         style: &PlotStyle::default(),
                     },
                     96.0,
@@ -8112,6 +8241,7 @@ optional = true
                     components,
                     axes: &PlotAxes::default(),
                     references: &PlotReferences::default(),
+                    notes: &PlotNotes::default(),
                     style: &PlotStyle::default(),
                 },
                 96.0,
@@ -8190,6 +8320,7 @@ optional = true
                     components: &PlotComponents::default(),
                     axes: &PlotAxes::default(),
                     references: &PlotReferences::default(),
+                    notes: &PlotNotes::default(),
                     style: &style,
                 },
                 96.0,
@@ -8308,6 +8439,7 @@ optional = true
                 components: &PlotComponents::default(),
                 axes: &PlotAxes::default(),
                 references: &PlotReferences::default(),
+                notes: &PlotNotes::default(),
                 style: &PlotStyle::default(),
             },
             96.0,
@@ -8354,6 +8486,7 @@ optional = true
                 components: &basemap,
                 axes: &PlotAxes::default(),
                 references: &PlotReferences::default(),
+                notes: &PlotNotes::default(),
                 style: &PlotStyle::default(),
             },
             ExportFormat::Svg,
@@ -8496,6 +8629,7 @@ optional = true
                     components,
                     axes: &PlotAxes::default(),
                     references: &PlotReferences::default(),
+                    notes: &PlotNotes::default(),
                     style: &PlotStyle::default(),
                 },
                 96.0,
@@ -8649,6 +8783,7 @@ optional = true
                     },
                     axes: &PlotAxes::default(),
                     references: &PlotReferences::default(),
+                    notes: &PlotNotes::default(),
                     style: &PlotStyle::default(),
                 },
                 96.0,

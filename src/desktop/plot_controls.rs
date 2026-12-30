@@ -34,6 +34,7 @@ use std::{
     },
 };
 
+mod notes_form;
 mod panel_designer;
 pub(super) mod style_editor;
 pub(super) use style_editor::StyleItem;
@@ -44,6 +45,7 @@ pub(super) enum Section {
     Grouping,
     Axes,
     References,
+    Notes,
     Legend,
     Visual,
     Canvas,
@@ -204,6 +206,7 @@ impl Section {
             PlotEdit::Components { .. } => Self::Components,
             PlotEdit::Axes { .. } => Self::Axes,
             PlotEdit::References { .. } => Self::References,
+            PlotEdit::Notes { .. } => Self::Notes,
             PlotEdit::Style { .. } | PlotEdit::Look { .. } => Self::Style,
         }
     }
@@ -211,13 +214,14 @@ impl Section {
 
 impl Section {
     /// The sections in order, each coloured by its group (see [`Self::group`]).
-    pub(super) const TABS: [(Self, &'static str, SidebarTabColor); 10] = {
+    pub(super) const TABS: [(Self, &'static str, SidebarTabColor); 11] = {
         use SidebarTabColor::*;
         [
             (Self::General, "General", Teal),
             (Self::Grouping, "Grouping", Teal),
             (Self::Axes, "Axes", Green),
             (Self::References, "Reference lines", Green),
+            (Self::Notes, "Notes", Green),
             (Self::Legend, "Legend", Green),
             (Self::Visual, "Visual", Purple),
             (Self::Canvas, "Canvas", Purple),
@@ -231,7 +235,7 @@ impl Section {
     pub(super) fn group(self) -> &'static str {
         match self {
             Self::General | Self::Grouping => "What is plotted",
-            Self::Axes | Self::References | Self::Legend => "Axes and legend",
+            Self::Axes | Self::References | Self::Notes | Self::Legend => "Axes and legend",
             Self::Visual | Self::Canvas | Self::Components | Self::Panel | Self::Style => "Look",
         }
     }
@@ -246,6 +250,7 @@ impl Controls {
             Section::Grouping => draft.groups != applied.groups,
             Section::Axes => draft.axes != applied.axes,
             Section::References => draft.references != applied.references,
+            Section::Notes => draft.notes != applied.notes,
             Section::Legend => draft.legend != applied.legend,
             Section::Visual => draft.visual != applied.visual,
             Section::Canvas => draft.canvas != applied.canvas,
@@ -263,6 +268,7 @@ impl Controls {
             Section::Grouping => draft.groups.clone_from(&applied.groups),
             Section::Axes => draft.axes.clone_from(&applied.axes),
             Section::References => draft.references.clone_from(&applied.references),
+            Section::Notes => draft.notes.clone_from(&applied.notes),
             Section::Legend => draft.legend.clone_from(&applied.legend),
             Section::Visual => draft.visual.clone_from(&applied.visual),
             Section::Canvas => draft.canvas.clone_from(&applied.canvas),
@@ -307,6 +313,7 @@ impl Controls {
             PlotEdit::References { .. } => {
                 self.draft.references.clone_from(&settings.references);
             }
+            PlotEdit::Notes { .. } => self.draft.notes.clone_from(&settings.notes),
             PlotEdit::Style { .. } => self.draft.style.clone_from(&settings.style),
             PlotEdit::Look { .. } => {
                 self.draft.style.clone_from(&settings.style);
@@ -2700,6 +2707,12 @@ impl Desktop {
         };
         let legend_series = display.legend_series(view, controls.draft.style.series.palette);
         let drawn_ticks = display.drawn_ticks(view);
+        let notes_open = self.open.plot_section == Some(Section::Notes);
+        let (notes_drawn, panel_values) = if notes_open {
+            (display.notes(view).to_vec(), display.panel_values(view))
+        } else {
+            Default::default()
+        };
         let categories = display.plot_categories(view);
         let nonpositive = display
             .nonpositive(view)
@@ -3001,6 +3014,37 @@ impl Desktop {
                         .then(|| PlotEdit::References {
                             settings: references.clone(),
                         })
+                    } else if section == Notes {
+                        let applied = &controls.applied;
+                        let plot_type = applied.general.plot_type;
+                        let style = &applied.style;
+                        let on = notes_form::Shown {
+                            time_x: time_x
+                                && matches!(plot_type, PlotType::Line | PlotType::Timeline),
+                            drawn: &notes_drawn,
+                            panels: &panel_values,
+                            text: (
+                                style.text.font.unwrap_or(applied.visual.font),
+                                applied.visual.tick_label_size,
+                                style.text.color.unwrap_or(crate::plot_style::Color::opaque(
+                                    style_editor::foreground(applied.canvas.background, style),
+                                )),
+                            ),
+                        };
+                        let notes = &mut controls.draft.notes;
+                        notes_form::controls(ui, &on, &applied.notes, notes);
+                        let valid = notes.validate();
+                        if let Err(error) = &valid {
+                            ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+                        }
+                        ui.add_enabled(
+                            valid.is_ok() && *notes != applied.notes,
+                            egui::Button::new("Apply notes"),
+                        )
+                        .clicked()
+                        .then(|| PlotEdit::Notes {
+                            settings: notes.clone(),
+                        })
                     } else if section == Components {
                         let plot_type = controls.applied.general.plot_type;
                         ui.label(format!("{} plot", plot_type.label()));
@@ -3260,6 +3304,7 @@ mod tests {
             Section::Grouping,
             Section::Axes,
             Section::References,
+            Section::Notes,
             Section::Legend,
             Section::Visual,
             Section::Canvas,

@@ -96,6 +96,7 @@ fn with_current_settings(
         PlotEdit::Components { .. } => ("settings", serde_json::to_value(&plot.components)),
         PlotEdit::Axes { .. } => ("settings", serde_json::to_value(&plot.axes)),
         PlotEdit::References { .. } => ("settings", serde_json::to_value(&plot.references)),
+        PlotEdit::Notes { .. } => ("settings", serde_json::to_value(&plot.notes)),
         PlotEdit::Style { .. } => ("style", serde_json::to_value(&plot.style)),
         _ => return None,
     };

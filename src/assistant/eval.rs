@@ -431,6 +431,7 @@ impl<'a> Made<'a> {
             "components": serde_json::to_value(&plot.components)?,
             "axes": serde_json::to_value(&plot.axes)?,
             "references": serde_json::to_value(&plot.references)?,
+            "notes": serde_json::to_value(&plot.notes)?,
             "style": serde_json::to_value(&plot.style)?,
         }))
     }

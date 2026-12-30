@@ -338,15 +338,18 @@ impl StyleContext<'_> {
     }
 
     fn foreground(&self, style: &PlotStyle) -> [u8; 3] {
-        let [r, g, b] = style
-            .canvas
-            .figure
-            .map_or(self.background, |color| color.rgb);
-        if 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) < 128_000 {
-            [255; 3]
-        } else {
-            [0; 3]
-        }
+        foreground(self.background, style)
+    }
+}
+
+/// The colour of text and frames that set none, against the figure's
+/// background, or the canvas's `background` without one.
+pub(super) fn foreground(background: [u8; 3], style: &PlotStyle) -> [u8; 3] {
+    let [r, g, b] = style.canvas.figure.map_or(background, |color| color.rgb);
+    if 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) < 128_000 {
+        [255; 3]
+    } else {
+        [0; 3]
     }
 }
 
@@ -1332,7 +1335,7 @@ fn percent_value(ui: &mut egui::Ui, value: &mut Option<u32>, automatic: u32) {
 }
 
 /// Text's automatic font, size and colour.
-type AutoText = (PlotFont, u32, Color);
+pub(super) type AutoText = (PlotFont, u32, Color);
 
 fn text_editor(ui: &mut egui::Ui, id: &str, look: &mut TextLook, automatic: AutoText) {
     egui::Grid::new(("style_text", id))
@@ -1342,7 +1345,7 @@ fn text_editor(ui: &mut egui::Ui, id: &str, look: &mut TextLook, automatic: Auto
         });
 }
 
-fn text_rows(ui: &mut egui::Ui, look: &mut TextLook, (font, size, color): AutoText) {
+pub(super) fn text_rows(ui: &mut egui::Ui, look: &mut TextLook, (font, size, color): AutoText) {
     font_row(ui, "Font", &mut look.font, font);
     number_row(ui, "Size", &mut look.size, size, TextLook::SIZE);
     color_row(ui, "Colour", &mut look.color, color, true);

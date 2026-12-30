@@ -352,6 +352,7 @@ fn bars_of_rows_stack_only_where_a_whole_is_shared() -> Result<()> {
             components: &look.components,
             axes: &look.axes,
             references: &look.references,
+            notes: &look.notes,
             style: &PlotStyle::default(),
         };
         let image = render_bitmap(&figure, 96.0)?;
