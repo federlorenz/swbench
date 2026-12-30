@@ -460,6 +460,7 @@ pub struct AxesDrawing<'a> {
     /// The bottom-left corner, in axis units, which places the ticks.
     pub corner: (f64, f64),
     pub hide_x_labels: bool,
+    pub hide_y_labels: bool,
     /// Where the Y tick labels drawn are reported, for rewording.
     pub drawn: Option<&'a RefCell<DrawnTicks>>,
     pub shared_date: Option<&'a str>,
@@ -490,6 +491,7 @@ impl AxesDrawing<'_> {
             y_tick_note,
             corner: (x_min, y_start),
             hide_x_labels,
+            hide_y_labels,
             drawn,
             shared_date,
             label_row,
@@ -502,10 +504,6 @@ impl AxesDrawing<'_> {
             tick_color,
             x_tick_font,
             x_tick_color,
-            title_font,
-            title_color,
-            x_title_font,
-            x_title_color,
             offset_font,
             offset_color,
             vertical_x,
@@ -524,13 +522,7 @@ impl AxesDrawing<'_> {
             *label_distance,
             *row_gap,
         );
-        let (tick_color, x_tick_color, title_color, x_title_color, offset_color) = (
-            *tick_color,
-            *x_tick_color,
-            *title_color,
-            *x_title_color,
-            *offset_color,
-        );
+        let (tick_color, x_tick_color, offset_color) = (*tick_color, *x_tick_color, *offset_color);
         let draw_error = |error| anyhow!("{error}");
         let text_size = |font: &FontDesc, text: &str| plot_text::measure(font, text);
         // The frame's top and right edges, and the axes along the
@@ -605,6 +597,9 @@ impl AxesDrawing<'_> {
             if y_tick_mark > 0 {
                 y_tick.draw(area, &[(left - y_tick_mark, y), (left, y)], pixel_scale)?;
             }
+            if hide_y_labels {
+                continue;
+            }
             let label = y_tick_label(*value);
             if let Some(drawn) = drawn {
                 DrawnTicks::add(&mut drawn.borrow_mut().y, &label);
@@ -623,31 +618,43 @@ impl AxesDrawing<'_> {
                 .map_err(draw_error)?;
         }
         // Axis titles sit just beyond the tick labels, centred on the box.
-        let x_title = TextStyle::from(x_title_font.clone())
-            .color(&x_title_color)
-            .pos(Pos::new(HPos::Center, VPos::Top));
-        if !x_label.is_empty() {
-            plot_text::draw(
-                area,
-                x_label,
-                &x_title,
-                (
-                    (x_pixels.start + x_pixels.end) / 2,
-                    y_pixels.end + x_title_top,
-                ),
-            )
-            .map_err(draw_error)?;
+        let middle = (x_pixels.start + x_pixels.end) / 2;
+        text.draw_x_title(area, x_label, (middle, y_pixels.end + x_title_top))?;
+        let middle = (y_pixels.start + y_pixels.end) / 2;
+        text.draw_y_title(area, y_label, (y_title_left, middle))
+    }
+}
+
+impl AxisText {
+    /// The X axis's title, centred on a point at its top.
+    pub fn draw_x_title<DB: DrawingBackend>(
+        &self,
+        area: &DrawingArea<DB, Shift>,
+        title: &str,
+        at: (i32, i32),
+    ) -> Result<()> {
+        if title.is_empty() {
+            return Ok(());
         }
-        let y_title = TextStyle::from(title_font.clone().transform(FontTransform::Rotate270))
-            .color(&title_color)
+        let look = TextStyle::from(self.x_title_font.clone())
+            .color(&self.x_title_color)
+            .pos(Pos::new(HPos::Center, VPos::Top));
+        plot_text::draw(area, title, &look, at).map_err(|error| anyhow!("{error}"))
+    }
+
+    /// The Y axis's title, reading upwards, centred on a point.
+    pub fn draw_y_title<DB: DrawingBackend>(
+        &self,
+        area: &DrawingArea<DB, Shift>,
+        title: &str,
+        at: (i32, i32),
+    ) -> Result<()> {
+        if title.is_empty() {
+            return Ok(());
+        }
+        let look = TextStyle::from(self.title_font.clone().transform(FontTransform::Rotate270))
+            .color(&self.title_color)
             .pos(Pos::new(HPos::Center, VPos::Center));
-        plot_text::draw(
-            area,
-            y_label,
-            &y_title,
-            (y_title_left, (y_pixels.start + y_pixels.end) / 2),
-        )
-        .map_err(draw_error)?;
-        Ok(())
+        plot_text::draw(area, title, &look, at).map_err(|error| anyhow!("{error}"))
     }
 }

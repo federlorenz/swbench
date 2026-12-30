@@ -262,17 +262,33 @@ type Extent = ((f64, f64), (f64, f64));
 fn part_extent(part: &PreparedPart) -> Result<(Extent, XAxis)> {
     let settings = &part.settings;
     let panel_variables: Vec<String> = settings.panel_variables().cloned().collect();
-    let panels = plot_panels(&part.plot, &panel_variables);
+    let plot_type = settings.general.plot_type;
+    let down = settings.panel_grid().map_or(&[][..], |grid| &grid.down);
+    let panels = match settings.panel_grid() {
+        Some(_) => {
+            let grid = super::panel_rows(&part.plot, &panel_variables, down);
+            match plot_type {
+                PlotType::Timeline => super::merged_rows(&grid.panels, grid.columns.len()),
+                _ => grid.panels,
+            }
+        }
+        None => plot_panels(&part.plot, &panel_variables),
+    };
     let (logged, axes) = on_scales(&part.plot, &settings.axes, &settings.components)?;
     let plot = logged.as_deref().unwrap_or(&part.plot);
-    let geometry = plot.geometry(&settings.components, &panels, &panel_variables, axes.y_log)?;
-    let plot_type = settings.general.plot_type;
+    let geometry = plot.geometry(
+        &settings.components,
+        &panels,
+        &panel_variables,
+        down,
+        axes.y_log,
+    )?;
     let references = settings
         .references
         .resolve(plot_type, matches!(geometry.x_axis, XAxis::Time))
         .and_then(|references| scaled_references(references, &axes))
         .map_err(|error| anyhow!("{error}"))?;
-    let ranges = panel_ranges(plot_type, &geometry, &panels, &axes, &references)?;
+    let ranges = panel_ranges(plot_type, &geometry, &panels, None, &axes, &references)?;
     let union = |pick: fn(&Extent) -> (f64, f64)| {
         ranges
             .iter()
@@ -698,6 +714,7 @@ fn draw_combined<DB: DrawingBackend>(
                 panel_layout: PanelLayout {
                     columns: part.settings.panel.columns,
                     order: &part.settings.panel.order,
+                    rows_by: part.settings.panel_grid(),
                     shared_x: shared_x.filter(|_| time),
                     hide_x_labels: time && below(cell_index),
                     measure_only: measure,

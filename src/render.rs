@@ -7,6 +7,8 @@ mod events;
 mod geometry;
 mod layout;
 mod map_marks;
+#[cfg(test)]
+mod panel_grid;
 mod panel_painter;
 pub mod plot_fonts;
 pub mod plot_legend;
@@ -40,7 +42,7 @@ use crate::{
     plot_style::{unescape, Dash, Marker, Palette, PlotStyle, SeriesStyle},
     plot_view::{
         arrange_panels, typed_title, BarStatistic, HistogramView, LegendPosition, LineStyle,
-        NoEffect, PanelKey, PanelRef, PlotAxes, PlotCanvas, PlotComponents, PlotGeneral,
+        NoEffect, PanelGrid, PanelKey, PanelRef, PlotAxes, PlotCanvas, PlotComponents, PlotGeneral,
         PlotLegend, PlotReferences, PlotType, PlotVisual, Reference, ReferenceAxis, ReferenceLine,
         RowShare, ScatterView, ShownStatistic,
     },
@@ -671,7 +673,43 @@ fn plot_panels(plot: &PreparedPlot, variables: &[String]) -> Vec<Panel> {
 
 /// The titles of a plot's panels in sorted order, for designing their
 /// layout; empty for a plot of one untitled panel.
-pub fn panel_keys(plot: &PreparedPlot, variables: &[String]) -> Vec<PanelKey> {
+pub fn panel_keys(
+    plot: &PreparedPlot,
+    variables: &[String],
+    grid: Option<&PanelGrid>,
+) -> PanelKeys {
+    match grid {
+        Some(grid) => {
+            let PanelRows { columns, rows, .. } = panel_rows(plot, variables, &grid.down);
+            PanelKeys::Grid { columns, rows }
+        }
+        None => PanelKeys::InOrder(panels_in_order(plot, variables)),
+    }
+}
+
+/// What a plot's panels are known by, for designing their layout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PanelKeys {
+    /// Panels one after another, in sorted order.
+    InOrder(Vec<PanelKey>),
+    /// The columns and rows of a grid of panels, each in sorted order.
+    Grid {
+        columns: Vec<PanelKey>,
+        rows: Vec<PanelKey>,
+    },
+}
+
+impl PanelKeys {
+    /// How many panels there are.
+    pub fn count(&self) -> usize {
+        match self {
+            Self::InOrder(panels) => panels.len(),
+            Self::Grid { columns, rows } => columns.len() * rows.len(),
+        }
+    }
+}
+
+fn panels_in_order(plot: &PreparedPlot, variables: &[String]) -> Vec<PanelKey> {
     let panels = plot_panels(plot, variables);
     if panels.len() < 2 {
         return Vec::new();
@@ -705,28 +743,118 @@ fn panels(series: &[PreparedSeries], variables: &[String]) -> Vec<Panel> {
     }
     groups
         .into_iter()
-        .map(|(values, series)| {
-            let identity = values.iter().map(|value| panel_value(value)).collect();
-            let title = variables
-                .iter()
-                .zip(values)
-                .map(|(field, value)| {
-                    let label = if *value == Value::Missing {
-                        "Missing".into()
-                    } else {
-                        display_view_cell(field, value.clone())
-                    };
-                    format!("{} = {label}", heading(field))
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            Panel {
-                title: Some(title),
-                values: identity,
-                series,
-            }
+        .map(|(values, series)| Panel {
+            title: Some(values_title(variables.iter().zip(values.iter().copied()))),
+            values: values.iter().map(|value| panel_value(value)).collect(),
+            series,
         })
         .collect()
+}
+
+/// A panel's own title: each of its columns with its value.
+fn values_title<'a>(values: impl Iterator<Item = (&'a String, &'a Value)>) -> String {
+    values
+        .map(|(field, value)| {
+            let label = if *value == Value::Missing {
+                "Missing".into()
+            } else {
+                display_view_cell(field, value.clone())
+            };
+            format!("{} = {label}", heading(field))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Panels in rows and columns: one for every row and column, row by row in
+/// sorted order, without series where the combination has no data.
+struct PanelRows {
+    panels: Vec<Panel>,
+    columns: Vec<PanelKey>,
+    rows: Vec<PanelKey>,
+}
+
+/// Each row of a grid of panels as one: the panels along a row have the same
+/// timeline rows.
+fn merged_rows(panels: &[Panel], columns: usize) -> Vec<Panel> {
+    panels
+        .chunks(columns)
+        .map(|row| Panel {
+            title: None,
+            values: Vec::new(),
+            series: row.iter().flat_map(|panel| panel.series.clone()).collect(),
+        })
+        .collect()
+}
+
+/// A plot's panels with the values of the `down` columns each in a row, and
+/// those of its other panel columns each in a column. A heatmap has a panel
+/// for each of its groups, so all of them make panels, and so do the
+/// measurements coloured, across, when there are several.
+fn panel_rows(plot: &PreparedPlot, variables: &[String], down: &[String]) -> PanelRows {
+    let heatmap = plot.general.plot_type == PlotType::Heatmap;
+    let measurements: BTreeSet<&str> = plot.series.iter().map(|line| line.identity.y()).collect();
+    let measured = heatmap && measurements.len() > 1;
+    // The values that place a series, and the measurement for a heatmap.
+    type Place<'a> = (Vec<(&'a String, &'a Value)>, Option<&'a str>);
+    let mut placed: Vec<(Place, Place)> = Vec::with_capacity(plot.series.len());
+    for line in &plot.series {
+        let values: Vec<(&String, &Value)> = if heatmap {
+            line.identity
+                .groups()
+                .iter()
+                .map(|(field, value)| (field, value))
+                .collect()
+        } else {
+            variables
+                .iter()
+                .map(|field| {
+                    let value = line.identity.group_value(field);
+                    (field, value.unwrap_or(&Value::Missing))
+                })
+                .collect()
+        };
+        let (rows, columns) = values
+            .into_iter()
+            .partition(|(field, _)| down.contains(*field));
+        placed.push(((rows, None), (columns, measured.then(|| line.identity.y()))));
+    }
+    let rows: BTreeSet<&Place> = placed.iter().map(|(row, _)| row).collect();
+    let columns: BTreeSet<&Place> = placed.iter().map(|(_, column)| column).collect();
+    let key = |(values, measurement): &Place| PanelKey {
+        title: [
+            Some(values_title(values.iter().copied())).filter(|title| !title.is_empty()),
+            measurement.map(|field| heading(field).to_owned()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", "),
+        values: values
+            .iter()
+            .map(|(_, value)| panel_value(value))
+            .chain(measurement.map(|field| serde_json::json!({ "measurement": field })))
+            .collect(),
+    };
+    let row_at: BTreeMap<&Place, usize> = rows.iter().copied().zip(0..).collect();
+    let column_at: BTreeMap<&Place, usize> = columns.iter().copied().zip(0..).collect();
+    let mut panels: Vec<Panel> = (0..rows.len() * columns.len())
+        .map(|_| Panel {
+            title: None,
+            values: Vec::new(),
+            series: Vec::new(),
+        })
+        .collect();
+    for (index, (row, column)) in placed.iter().enumerate() {
+        panels[row_at[row] * columns.len() + column_at[column]]
+            .series
+            .push(index);
+    }
+    PanelRows {
+        panels,
+        columns: columns.into_iter().map(key).collect(),
+        rows: rows.into_iter().map(key).collect(),
+    }
 }
 
 fn draw_line_chunk<DB: DrawingBackend>(
@@ -830,6 +958,8 @@ pub struct PanelLayout<'a> {
     pub measure_only: bool,
     /// Extra room at the left, to line a plotting box up with others.
     pub left_margin: i32,
+    /// Rows and columns for the panels, in place of `columns` and `order`.
+    pub rows_by: Option<&'a PanelGrid>,
     /// Where to report the room the panels were laid out in, so a preview
     /// can lay them out as the drawing does.
     pub space: Option<&'a std::cell::Cell<Option<LayoutSpace>>>,
@@ -972,7 +1102,7 @@ impl ViewPlot {
     ) -> Result<Self> {
         let table = history.settings()?;
         let settings = history.plot_settings();
-        anyhow::ensure!(!settings.general.y.is_empty(), "The view has no plot yet");
+        anyhow::ensure!(settings.general.is_set(), "The view has no plot yet");
         let fields = crate::query::view_columns(revision, &table).selected;
         let kinds = crate::query::table_field_kinds(revision, &table, &fields)?;
         let problems = crate::line_plot::validate_plot(&fields, &kinds, &settings);
@@ -1035,6 +1165,7 @@ impl ViewPlot {
             panel_layout: PanelLayout {
                 columns: settings.panel.columns,
                 order: &settings.panel.order,
+                rows_by: settings.panel_grid(),
                 ..PanelLayout::default()
             },
             colors: &self.colors,
@@ -1573,6 +1704,9 @@ impl Nonpositive {
 struct GeometryKey {
     components: PlotComponents,
     panel_variables: Vec<String>,
+    /// The panel variables that run down a grid of panels, whose rows share
+    /// a timeline's rows.
+    down: Vec<String>,
     log_y: bool,
 }
 
@@ -1829,6 +1963,9 @@ fn panel_ranges(
     plot_type: PlotType,
     geometry: &Geometry,
     panels: &[Panel],
+    // The columns of panels in rows and columns, whose panels share an axis
+    // that is not shared by all along their row or column.
+    grid_columns: Option<usize>,
     axes: &PlotAxes,
     references: &[(&ReferenceLine, Reference)],
 ) -> Result<Vec<Extent>> {
@@ -1870,14 +2007,28 @@ fn panel_ranges(
             )
         }
     };
+    let together = |from: usize, step: usize, count: usize| -> Vec<usize> {
+        let line = panels.iter().skip(from).step_by(step).take(count);
+        line.flat_map(|panel| panel.series.iter().copied())
+            .collect()
+    };
     panels
         .iter()
-        .map(|panel| {
-            let members = |shared: bool| if shared { &all_series } else { &panel.series };
-            let x = extent(members(axes.share_x), |extent| extent.0);
+        .enumerate()
+        .map(|(index, panel)| {
+            let (column, row) = match grid_columns {
+                Some(columns) => (
+                    together(index % columns, columns, panels.len()),
+                    together(index - index % columns, 1, columns),
+                ),
+                None => (panel.series.clone(), panel.series.clone()),
+            };
+            let x = extent(if axes.share_x { &all_series } else { &column }, |extent| {
+                extent.0
+            });
             // A timeline's panels each have the rows of their own readings.
             let share_y = axes.share_y && plot_type != PlotType::Timeline;
-            let y = extent(members(share_y), |extent| extent.1);
+            let y = extent(if share_y { &all_series } else { &row }, |extent| extent.1);
             anyhow::ensure!(x.0.is_finite() && y.0.is_finite(), "No data to plot");
             // Reference lines and ranges stay in view, as Matplotlib's
             // axhline and axvspan keep them.
@@ -2004,11 +2155,13 @@ impl PreparedPlot {
         components: &PlotComponents,
         panels: &[Panel],
         panel_variables: &[String],
+        down: &[String],
         log_y: bool,
     ) -> Result<std::sync::Arc<Geometry>> {
         let key = GeometryKey {
             components: components.clone(),
             panel_variables: panel_variables.to_vec(),
+            down: down.to_vec(),
             log_y,
         };
         let mut cache = self
@@ -2544,12 +2697,44 @@ fn draw_plot<DB: DrawingBackend>(
     // pixels into pixels on this area.
     let base = area.get_base_pixel();
     let local = |(x, y): (i32, i32)| (x - base.0, y - base.1);
-    let mut panels = plot_panels(plot, panel_variables);
+    let rows_by = panel_layout.rows_by;
+    let grid = rows_by.map(|grid| panel_rows(plot, panel_variables, &grid.down));
+    let (mut panels, grid) = match grid {
+        Some(PanelRows {
+            panels,
+            columns,
+            rows,
+        }) => (panels, Some((columns, rows))),
+        None => (plot_panels(plot, panel_variables), None),
+    };
     // The grid cells, in the designed order, with blank cells as None, and
     // the titles typed for panels.
     // A lone panel keeps its design too, such as the one site a filter
     // leaves, and a lone heatmap shows a title typed for it.
-    let cells: Vec<Option<usize>> = {
+    // Panels in rows and columns have titles along the top and the right
+    // instead, for the columns and rows in their designed order.
+    let mut column_titles: Vec<String> = Vec::new();
+    let mut row_titles: Vec<String> = Vec::new();
+    let cells: Vec<Option<usize>> = if let (Some(design), Some((columns, rows))) = (rows_by, &grid)
+    {
+        let arranged = |keys: &[PanelKey], order: &[Option<PanelRef>], titles: &mut Vec<String>| {
+            let places: Vec<usize> = arrange_panels(keys, order).into_iter().flatten().collect();
+            *titles = places
+                .iter()
+                .map(|&index| match typed_title(order, &keys[index]) {
+                    Some(title) => unescape(title),
+                    None => keys[index].title.clone(),
+                })
+                .collect();
+            places
+        };
+        let across = arranged(columns, &design.column_order, &mut column_titles);
+        let down = arranged(rows, &design.row_order, &mut row_titles);
+        down.iter()
+            .flat_map(|row| across.iter().map(move |column| (row, column)))
+            .map(|(row, column)| Some(row * columns.len() + column))
+            .collect()
+    } else {
         let keys: Vec<PanelKey> = panels
             .iter()
             .filter_map(|panel| {
@@ -2581,8 +2766,24 @@ fn draw_plot<DB: DrawingBackend>(
     let gap = px(10);
     let stroke = px(2).max(1) as u32;
     let hairline = px(1).max(1) as u32;
-    let geometry = plot.geometry(components, &panels, panel_variables, value_log)?;
     let plot_type = plot.general.plot_type;
+    let down = rows_by.map_or(&[][..], |grid| &grid.down);
+    let across = grid.as_ref().map(|(columns, _)| columns.len());
+    let geometry = match across {
+        Some(columns) if plot_type == PlotType::Timeline => {
+            let rows = merged_rows(&panels, columns);
+            plot.geometry(components, &rows, panel_variables, down, value_log)?
+        }
+        _ => plot.geometry(components, &panels, panel_variables, down, value_log)?,
+    };
+    // Rows and columns have axis titles along the left and the bottom only,
+    // and tick labels too, where every panel along the way has the same: not
+    // with group sizes, which are each panel's own. A map whose panels each
+    // keep their proportions has them on every panel.
+    let free_map = plot_type == PlotType::Map && !(axes.share_x && axes.share_y);
+    let counted = !geometry.counts.is_empty();
+    let edges = grid.is_some() && !free_map;
+    let (repeat_x, repeat_y) = (counted && !horizontal, counted && horizontal);
     // A heatmap, or a map or scatter plot coloured by value, shows a colour
     // bar in place of a legend, unless its groups' lines need one.
     let color_mapped = heatmap
@@ -2617,7 +2818,14 @@ fn draw_plot<DB: DrawingBackend>(
         .resolve(resolve_as, matches!(geometry.x_axis, XAxis::Time))
         .and_then(|references| scaled_references(references, axes))
         .map_err(|error| anyhow!("{error}. Change it under Reference lines."))?;
-    let mut ranges = panel_ranges(plot_type, &geometry, &panels, axes, &references)?;
+    let mut ranges = panel_ranges(
+        plot_type,
+        &geometry,
+        &panels,
+        across.filter(|_| !free_map),
+        axes,
+        &references,
+    )?;
     for range in &mut ranges {
         if let Some(x) = panel_layout.shared_x {
             range.0 = x;
@@ -2775,6 +2983,8 @@ fn draw_plot<DB: DrawingBackend>(
     let y_area = panel_layout
         .y_label_area
         .unwrap_or(label_distance + widest_y_label + title_gap + y_title_height + px(2));
+    // The Y title's middle, from the plotting box.
+    let y_title_distance = label_distance + widest_y_label + title_gap + y_title_height / 2;
     let all_entries = legend_entries(
         plot,
         &marks,
@@ -2877,14 +3087,61 @@ fn draw_plot<DB: DrawingBackend>(
         size: chart_size,
         minimum: (min_width, min_height),
     };
-    if let Some(report) = panel_layout.space {
+    // Panels in rows and columns are not wrapped to the room there is.
+    if let Some(report) = panel_layout.space.filter(|_| grid.is_none()) {
         report.set(Some(space));
     }
+    // Titles along the top and the right of a grid of panels, of one size
+    // each way: shrunk where the longest is longer than its panel.
+    let strip_font = |titles: &[String], length: i32| -> Result<FontDesc> {
+        let (font, _) = text_styles.resolve(&style.panel_titles, visual.axis_label_size)?;
+        let mut longest = 1;
+        for title in titles {
+            longest = longest.max(plot_text::measure(&font, title)?.0);
+        }
+        let shrink = (f64::from(length.max(1)) / f64::from(longest)).min(1.0);
+        Ok(font.resize(f64::from(px(panel_title_size)) * shrink))
+    };
+    let strip = |titles: &[String]| -> Result<i32> {
+        let font = strip_font(titles, i32::MAX / 4)?;
+        let mut tallest = 0;
+        for title in titles.iter().filter(|title| !title.is_empty()) {
+            tallest = tallest.max(plot_text::measure(&font, title)?.1);
+        }
+        Ok(if tallest == 0 { 0 } else { tallest + px(12) })
+    };
+    let (top_strip, right_strip) = (strip(&column_titles)?, strip(&row_titles)?);
+    // The room left of the panels beyond the first column: for their ticks,
+    // and their labels where these are not the first's.
+    let inner_y_area = if repeat_y {
+        y_area - title_gap - y_title_height
+    } else {
+        axis_text.y_tick_mark + px(2)
+    };
+    let bare_x = axis_text.x_tick_mark + px(2);
     let fits = |columns: usize| {
         chart_size.0 / columns as i32 >= min_width
             && chart_size.1 / count.div_ceil(columns) as i32 >= min_height
     };
-    let columns = if count == 1 {
+    let columns = if let Some((columns, rows)) = &grid {
+        let room = (
+            chart_size.0 - right_strip - if edges { y_area - inner_y_area } else { 0 },
+            chart_size.1 - top_strip - if edges { x_area - bare_x } else { 0 },
+        );
+        let least = if edges {
+            (inner_y_area + px(60) + numbers_width, px(60))
+        } else {
+            (min_width, x_area + px(60))
+        };
+        anyhow::ensure!(
+            room.0 / columns.len() as i32 >= least.0 && room.1 / rows.len() as i32 >= least.1,
+            "Increase the canvas width or height, or filter to fewer values, to fit {} × {} \
+             panels.",
+            rows.len(),
+            columns.len()
+        );
+        columns.len()
+    } else if count == 1 {
         1
     } else if let Some(fixed) = panel_layout.columns {
         // No empty columns: more columns than cells gives one per cell.
@@ -2906,21 +3163,61 @@ fn draw_plot<DB: DrawingBackend>(
         if !panel_layout.marks_only && !panel_layout.measure_only {
             area.fill(&background).map_err(draw_error)?;
         }
-        let cell_width = chart_size.0 / columns as i32;
         // The top and bottom of the plotting boxes, which the colour bar spans.
         let mut plotted_rows = (i32::MAX, i32::MIN);
-        let cell_height = chart_size.1 / rows as i32;
-        for (position, &cell) in cells.iter().enumerate() {
-            let Some(index) = cell else {
+        let mut plotted_columns = (i32::MAX, i32::MIN);
+        // How far the shared X title lies below the boxes.
+        let mut edge_title_top = 0;
+        // The room below a grid's lowest panels and below the others, known
+        // once their labels are, so these are measured first.
+        let (mut edge_area, mut inner_x_area) = (bare_x, bare_x);
+        // Further room between a grid's columns for the labels under them.
+        let mut label_gap = 0;
+        // Where the last label drawn along a row ends.
+        let mut labelled_to = i32::MIN;
+        let labelled = if repeat_x { 0 } else { (rows - 1) * columns };
+        let measured_first = (labelled..count).filter(|_| edges).map(|cell| (cell, true));
+        for (position, measuring) in measured_first.chain((0..count).map(|cell| (cell, false))) {
+            let Some(index) = cells[position] else {
                 continue;
             };
             let panel = &panels[index];
             records::check_cancelled()?;
-            let offset = (
-                chart_offset.0 + (position % columns) as i32 * cell_width,
-                chart_offset.1 + (position / columns) as i32 * cell_height,
+            let (column, row) = (position % columns, position / columns);
+            // The labels of a grid's first column and last row take room
+            // beyond their cells, which are all alike.
+            let edge_label = if edges {
+                (y_area - inner_y_area, edge_area - inner_x_area)
+            } else {
+                (0, 0)
+            };
+            let cell_width = (chart_size.0 - right_strip - edge_label.0) / columns as i32;
+            let cell_height = (chart_size.1 - top_strip - edge_label.1) / rows as i32;
+            anyhow::ensure!(
+                !edges || cell_height > px(18) + px(6) + inner_x_area + px(20),
+                "Increase the canvas height to fit the panels and their labels."
             );
-            let mut chart_area = area.clone().shrink(offset, (cell_width, cell_height));
+            let left_label = if column == 0 { edge_label.0 } else { 0 };
+            let low_label = if row + 1 == rows { edge_label.1 } else { 0 };
+            let offset = (
+                chart_offset.0 + edge_label.0 - left_label + column as i32 * cell_width,
+                chart_offset.1 + top_strip + row as i32 * cell_height,
+            );
+            let mut chart_area = area
+                .clone()
+                .shrink(offset, (cell_width + left_label, cell_height + low_label));
+            let y_area = if edges && column > 0 {
+                inner_y_area
+            } else {
+                y_area
+            };
+            let x_area = match edges && !measuring {
+                true if row + 1 < rows => inner_x_area,
+                true => edge_area,
+                false => x_area,
+            };
+            let hide_x_labels =
+                panel_layout.hide_x_labels || (edges && !repeat_x && row + 1 < rows);
             let ((x_min, x_max), (y_low, y_high)) = ranges[index];
             let y_range = y_low / scale..y_high / scale;
             // A panel title is drawn once the plotting box is known, so that it
@@ -2946,10 +3243,13 @@ fn draw_plot<DB: DrawingBackend>(
             }
             // Written only where every row has the height for its groups'.
             let numbers_room = std::cell::Cell::new(numbers_width);
+            let right_gap = label_gap;
             let chart_builder = |x_axis, y_axis, x_area| {
                 ChartBuilder::on(&chart_area)
                     .margin_top(px(18))
-                    .margin_right(px(18) + panel_layout.right_margin + numbers_room.get())
+                    .margin_right(
+                        px(18) + panel_layout.right_margin + numbers_room.get() + right_gap,
+                    )
                     .margin_left(px(6) + panel_layout.left_margin)
                     .margin_bottom(px(6))
                     .x_label_area_size(x_area)
@@ -2976,8 +3276,12 @@ fn draw_plot<DB: DrawingBackend>(
             .plotting_area()
             .get_pixel_range();
             if numbers_width > 0 {
-                let narrowest = panel
-                    .series
+                // The panels of a grid keep boxes of one width.
+                let drawn: Vec<usize> = match &grid {
+                    Some(_) => (0..series.len()).collect(),
+                    None => panel.series.clone(),
+                };
+                let narrowest = drawn
                     .iter()
                     .filter_map(|&index| geometry.marks.get(index))
                     .flat_map(|marks| match marks {
@@ -3011,7 +3315,7 @@ fn draw_plot<DB: DrawingBackend>(
                 x: (x_min, x_max),
                 y: (y_low, y_high),
             };
-            if let Some(drawn) = panel_layout.drawn_ranges {
+            if let Some(drawn) = panel_layout.drawn_ranges.filter(|_| !measuring) {
                 drawn.borrow_mut().push(((x_min, x_max), (y_low, y_high)));
             }
             if let Some(reported) = panel_layout
@@ -3122,7 +3426,7 @@ fn draw_plot<DB: DrawingBackend>(
             );
             // Each label in its own wording, if it has one; the automatic
             // text is reported, for rewording.
-            if let Some(drawn) = panel_layout.ticks.filter(|_| !panel_layout.hide_x_labels) {
+            if let Some(drawn) = panel_layout.ticks.filter(|_| !hide_x_labels) {
                 let mut drawn = drawn.borrow_mut();
                 for (tick, label) in x_ticks_at.iter().zip(&x_tick_labels) {
                     if (x_min..=x_max).contains(tick) {
@@ -3130,19 +3434,56 @@ fn draw_plot<DB: DrawingBackend>(
                     }
                 }
             }
-            let x_tick_labels: Vec<String> = x_tick_labels
+            let mut x_tick_labels: Vec<String> = x_tick_labels
                 .iter()
                 .zip(&x_ticks_at)
                 .map(|(label, &tick)| with_count(style.x_axis.tick_label(label), tick))
                 .collect();
+            // Where each label starts and ends along the area: a grid's columns
+            // are close enough for the labels at their ends to meet.
+            if edges && !hide_x_labels {
+                let mut spans = Vec::with_capacity(x_tick_labels.len());
+                for (label, &tick) in x_tick_labels.iter().zip(&x_ticks_at) {
+                    if label.is_empty() || !(x_min..=x_max).contains(&tick) {
+                        spans.push(None);
+                        continue;
+                    }
+                    let (width, height) = text_size(x_tick_font, label)?;
+                    let half = if vertical_x { height } else { width } / 2;
+                    let at = x_pixels.start - base.0 + ((tick - x_min) * per_unit).round() as i32;
+                    spans.push(Some((at - half, at + half)));
+                }
+                let shown = || spans.iter().flatten();
+                if measuring {
+                    let before = shown().map(|span| x_pixels.start - base.0 - span.0).max();
+                    let after = shown().map(|span| span.1 - x_pixels.end + base.0).max();
+                    if let (Some(before), Some(after)) = (before, after) {
+                        let gap = px(18) + px(6) + inner_y_area;
+                        let needed = before.max(0) + after.max(0) + px(6) - gap;
+                        label_gap = label_gap.max(needed.min(cell_width / 5));
+                    }
+                } else {
+                    // Where they still meet, the later one is left out.
+                    if column == 0 {
+                        labelled_to = i32::MIN;
+                    }
+                    for (label, span) in x_tick_labels.iter_mut().zip(&spans) {
+                        match span {
+                            Some((from, _)) if *from < labelled_to => label.clear(),
+                            Some((_, to)) => labelled_to = to + px(4),
+                            None => {}
+                        }
+                    }
+                }
+            }
             let categorical = matches!(geometry.x_axis, XAxis::Categories(_));
             let x_ticks = x_ticks_at.len().max(1);
             // The X label area holds a row for the shared date only when
             // there is one to show.
             let shared_date = shared_offset
                 .as_ref()
-                .filter(|_| visual.date_offset && !panel_layout.hide_x_labels);
-            let label_row = if panel_layout.hide_x_labels {
+                .filter(|_| visual.date_offset && !hide_x_labels);
+            let label_row = if hide_x_labels {
                 0
             } else if vertical_x {
                 x_tick_labels
@@ -3161,9 +3502,20 @@ fn draw_plot<DB: DrawingBackend>(
                         height.map(|h| tallest.max(h))
                     })?
             };
-            let used_x_area = panel_layout
-                .x_label_area
-                .unwrap_or_else(|| x_area_for(shared_date.is_some(), label_row));
+            let own_x_area = x_area_for(shared_date.is_some(), label_row);
+            if measuring {
+                let title_top = x_title_top(shared_date.is_some(), label_row);
+                edge_area = edge_area.max(own_x_area);
+                edge_title_top = edge_title_top.max(title_top);
+                if repeat_x {
+                    inner_x_area = inner_x_area.max(title_top - title_gap + px(2));
+                }
+                continue;
+            }
+            let used_x_area = panel_layout.x_label_area.unwrap_or(match edges {
+                true => x_area,
+                false => own_x_area,
+            });
             let y_ticks_at = y_major.clone();
             let chart = chart_builder(
                 given(x_ticks_at.clone(), x_minor),
@@ -3182,6 +3534,10 @@ fn draw_plot<DB: DrawingBackend>(
             plotted_rows = (
                 plotted_rows.0.min(y_pixels.start),
                 plotted_rows.1.max(y_pixels.end),
+            );
+            plotted_columns = (
+                plotted_columns.0.min(x_pixels.start),
+                plotted_columns.1.max(x_pixels.end),
             );
             plot_box = Some(PlotBox {
                 x: x_pixels.clone(),
@@ -3205,6 +3561,32 @@ fn draw_plot<DB: DrawingBackend>(
                     .color(&title_color)
                     .pos(Pos::new(HPos::Center, VPos::Top));
                 plot_text::draw(area, title, &text, (centre, top)).map_err(draw_error)?;
+            }
+            // The titles of a grid's columns, above its first row, and of its
+            // rows, at the right of its last column, reading down.
+            let (_, strip_color) =
+                text_styles.resolve(&style.panel_titles, visual.axis_label_size)?;
+            if let Some(title) = column_titles.get(column).filter(|_| row == 0) {
+                let font = strip_font(&column_titles, x_pixels.end - x_pixels.start)?;
+                let text = TextStyle::from(font)
+                    .color(&strip_color)
+                    .pos(Pos::new(HPos::Center, VPos::Center));
+                let centre = (
+                    (x_pixels.start + x_pixels.end) / 2,
+                    chart_offset.1 + px(4) + top_strip / 2,
+                );
+                plot_text::draw(area, title, &text, centre).map_err(draw_error)?;
+            }
+            if let Some(title) = row_titles.get(row).filter(|_| column + 1 == columns) {
+                let font = strip_font(&row_titles, y_pixels.end - y_pixels.start)?;
+                let text = TextStyle::from(font.transform(FontTransform::Rotate90))
+                    .color(&strip_color)
+                    .pos(Pos::new(HPos::Center, VPos::Center));
+                let centre = (
+                    chart_offset.0 + chart_size.0 - right_strip / 2 - px(4),
+                    (y_pixels.start + y_pixels.end) / 2,
+                );
+                plot_text::draw(area, title, &text, centre).map_err(draw_error)?;
             }
             if let Some(fill) = style.canvas.plot_area.filter(|_| !panel_layout.marks_only) {
                 area.draw(&Rectangle::new(
@@ -3328,17 +3710,18 @@ fn draw_plot<DB: DrawingBackend>(
                         row_count(value.round() as usize, &panel.series).unwrap_or_default()
                     },
                     corner: (x_min, y_range.start),
-                    hide_x_labels: panel_layout.hide_x_labels,
+                    hide_x_labels,
+                    hide_y_labels: edges && !repeat_y && column > 0,
                     drawn: panel_layout.ticks,
                     shared_date: shared_date.map(String::as_str),
                     label_row,
-                    titles: (&x_label, &y_label),
+                    // One title for all the panels along an edge, below.
+                    titles: (
+                        if edges { "" } else { &x_label },
+                        if edges { "" } else { &y_label },
+                    ),
                     x_title_top: x_title_top(shared_date.is_some(), label_row),
-                    y_title_left: x_pixels.start
-                        - label_distance
-                        - widest_y_label
-                        - title_gap
-                        - y_title_height / 2,
+                    y_title_left: x_pixels.start - y_title_distance,
                 }
                 .draw(area)?;
             }
@@ -3390,7 +3773,7 @@ fn draw_plot<DB: DrawingBackend>(
                     row_gap,
                 },
             )?;
-            if settings.inside && !color_mapped {
+            if settings.inside && !color_mapped && !panel.series.is_empty() {
                 // Half an em in from the frame, as Matplotlib's borderaxespad.
                 let inset = px(legend_size / 2);
                 let rectangle = (
@@ -3427,6 +3810,15 @@ fn draw_plot<DB: DrawingBackend>(
                     )?;
                 }
             }
+        }
+        // The axis titles of panels in rows and columns, once each, centred on
+        // them all.
+        if edges {
+            let middle = (plotted_columns.0 + plotted_columns.1) / 2;
+            axis_text.draw_x_title(area, &x_label, (middle, plotted_rows.1 + edge_title_top))?;
+            let middle = (plotted_rows.0 + plotted_rows.1) / 2;
+            let left = plotted_columns.0 - y_title_distance;
+            axis_text.draw_y_title(area, &y_label, (left, middle))?;
         }
         if let (Some((ticks, labels)), Some(range)) = (&color_bar, color_range) {
             color_bar::ColorBar {
@@ -4803,7 +5195,7 @@ mod tests {
         let plot = prepare(&histogram)?;
         let logged = plot.logged(true, false)?;
         let panels = plot_panels(&logged, &[]);
-        let shape = logged.geometry(&histogram.components, &panels, &[], false)?;
+        let shape = logged.geometry(&histogram.components, &panels, &[], &[], false)?;
         // Bins of equal width in log space, starting near log10(1).
         let widths: Vec<f64> = shape
             .edges
@@ -4818,11 +5210,11 @@ mod tests {
         bars.axes.y_log = true;
         bars.components.error_bars = crate::plot_view::ErrorBars::Sd;
         let plot = prepare(&bars)?;
-        let shape = plot.geometry(&bars.components, &plot_panels(&plot, &[]), &[], true)?;
+        let shape = plot.geometry(&bars.components, &plot_panels(&plot, &[]), &[], &[], true)?;
         let Marks::Bars(drawn) = &shape.marks[0] else {
             panic!("bars")
         };
-        let raw = plot.geometry(&bars.components, &plot_panels(&plot, &[]), &[], false)?;
+        let raw = plot.geometry(&bars.components, &plot_panels(&plot, &[]), &[], &[], false)?;
         let Marks::Bars(linear) = &raw.marks[0] else {
             panic!("bars")
         };
@@ -5050,7 +5442,7 @@ mod tests {
         };
         let names = |plot: &PreparedPlot, settings: &PlotSettings| -> Result<Vec<String>> {
             let panels = plot_panels(plot, &[]);
-            let shape = plot.geometry(&settings.components, &panels, &[], false)?;
+            let shape = plot.geometry(&settings.components, &panels, &[], &[], false)?;
             let XAxis::Categories(names) = &shape.x_axis else {
                 panic!("categories")
             };
@@ -5221,7 +5613,7 @@ mod tests {
             vec![None],
         );
         let panels = plot_panels(&plot, &[]);
-        let shape = plot.geometry(&settings.components, &panels, &[], false)?;
+        let shape = plot.geometry(&settings.components, &panels, &[], &[], false)?;
         assert!(shape.horizontal && matches!(shape.x_axis, XAxis::Numeric));
         // From the bottom up: the lowest first, so the highest is at the top.
         assert_eq!(
@@ -5238,13 +5630,13 @@ mod tests {
             );
         }
         // Values along X, from the points and their error bars, not zero.
-        let ranges = panel_ranges(PlotType::Bar, &shape, &panels, &settings.axes, &[])?;
+        let ranges = panel_ranges(PlotType::Bar, &shape, &panels, None, &settings.axes, &[])?;
         assert!(ranges[0].0 .0 > 15.0 && ranges[0].1 == (-0.5, 5.5));
         // Value limits, typed as Y, apply along X.
         let mut limited = settings.axes.clone();
         limited.y_min = "0".into();
         limited.y_max = "200".into();
-        let ranges = panel_ranges(PlotType::Bar, &shape, &panels, &limited, &[])?;
+        let ranges = panel_ranges(PlotType::Bar, &shape, &panels, None, &limited, &[])?;
         assert_eq!(ranges[0].0, (0.0, 200.0));
 
         let colors = series_colors(&plot, &[], &mut SeriesColors::default())?;
@@ -5357,7 +5749,7 @@ mod tests {
         let of_readings = prepared(&every)?;
         let shape = |plot: &PreparedPlot, components: &PlotComponents, log| {
             let panels = plot_panels(plot, &[]);
-            plot.geometry(components, &panels, &[], log)
+            plot.geometry(components, &panels, &[], &[], log)
         };
         let points = |marks: &Marks| -> Vec<usize> {
             match marks {
@@ -5535,7 +5927,7 @@ mod tests {
         };
         let shape = |plot: &PreparedPlot, components: &PlotComponents, log| {
             let panels = plot_panels(plot, &[]);
-            plot.geometry(components, &panels, &[], log)
+            plot.geometry(components, &panels, &[], &[], log)
         };
         let plot = prepared(&settings)?;
         assert_eq!(plot.series.len(), 2);
@@ -6017,7 +6409,13 @@ mod tests {
         };
         assert!(has("Elapsed (h)"));
         // Three hours from the first reading, ticked as numbers.
-        let shape = plot.geometry(&settings.components, &plot_panels(&plot, &[]), &[], false)?;
+        let shape = plot.geometry(
+            &settings.components,
+            &plot_panels(&plot, &[]),
+            &[],
+            &[],
+            false,
+        )?;
         assert!(matches!(shape.x_axis, XAxis::Numeric));
         assert_eq!(shape.extents[0].0, (0.0, 3.0));
         Ok(())
@@ -6094,12 +6492,12 @@ mod tests {
         );
         let panels = plot_panels(&plot, &[]);
         // Rises need a level.
-        let error = plot.geometry(&settings.components, &panels, &[], false);
+        let error = plot.geometry(&settings.components, &panels, &[], &[], false);
         assert!(error.is_err_and(|error| error.to_string().contains("Set the level")));
         settings.components.events.level = "50".into();
         settings.components.events.before_minutes = 30;
         settings.components.events.after_minutes = 60;
-        let shape = plot.geometry(&settings.components, &panels, &[], false)?;
+        let shape = plot.geometry(&settings.components, &panels, &[], &[], false)?;
         assert!(matches!(shape.x_axis, XAxis::Numeric));
         assert_eq!(shape.extents[1].0, (-30.0, 60.0));
         let events = |shape: &Geometry, index: usize| match &shape.marks[index] {
@@ -6128,24 +6526,24 @@ mod tests {
         let mut components = settings.components.clone();
         components.events.gap_minutes = 150;
         assert_eq!(
-            events(&*plot.geometry(&components, &panels, &[], false)?, 1).0,
+            events(&*plot.geometry(&components, &panels, &[], &[], false)?, 1).0,
             2
         );
         // The marker column's changes: to any set value, or to one.
         components.events.source = EventSource::Marker;
-        let shape = plot.geometry(&components, &panels, &[], false)?;
+        let shape = plot.geometry(&components, &panels, &[], &[], false)?;
         assert_eq!((events(&shape, 0).0, events(&shape, 1).0), (1, 3));
         components.events.marker_value = "Washing".into();
-        let error = plot.geometry(&components, &panels, &[], false);
+        let error = plot.geometry(&components, &panels, &[], &[], false);
         assert!(error.is_err_and(|error| error.to_string().contains("never changes to Washing")));
         components.events.marker_value = "Heating".into();
-        let shape = plot.geometry(&components, &panels, &[], false)?;
+        let shape = plot.geometry(&components, &panels, &[], &[], false)?;
         assert_eq!((events(&shape, 0).0, events(&shape, 1).0), (1, 0));
         // A median with its interquartile range.
         components = settings.components.clone();
         components.events.summary = PairSummary::Median;
         components.events.band = ErrorBand::Iqr;
-        let (_, summary, band) = events(&*plot.geometry(&components, &panels, &[], false)?, 1);
+        let (_, summary, band) = events(&*plot.geometry(&components, &panels, &[], &[], false)?, 1);
         assert!(near(summary[30].1.unwrap(), 110.0, 1e-6));
         let (low, high) = band[30].unwrap();
         assert!(near(low, 105.0, 1e-6) && near(high, 115.0, 1e-6));
@@ -6261,7 +6659,7 @@ mod tests {
             vec![None],
         );
         let panels = plot_panels(&plot, &[]);
-        let shape = plot.geometry(&settings.components, &panels, &[], false)?;
+        let shape = plot.geometry(&settings.components, &panels, &[], &[], false)?;
         let XAxis::Categories(names) = &shape.x_axis else {
             panic!("conditions")
         };
@@ -6295,13 +6693,13 @@ mod tests {
         // Medians, or no summary line.
         let mut median = settings.components.clone();
         median.pair_summary = PairSummary::Median;
-        let shape = plot.geometry(&median, &panels, &[], false)?;
+        let shape = plot.geometry(&median, &panels, &[], &[], false)?;
         let Marks::Pairs { summary, .. } = &shape.marks[1] else {
             panic!("pairs")
         };
         assert!(near(summary[0].1, 110.0) && near(summary[1].1, 50.0));
         median.pair_summary = PairSummary::None;
-        let shape = plot.geometry(&median, &panels, &[], false)?;
+        let shape = plot.geometry(&median, &panels, &[], &[], false)?;
         assert!(matches!(&shape.marks[0], Marks::Pairs { summary, .. } if summary.is_empty()));
 
         settings.axes.y_log = true;
@@ -6601,7 +6999,7 @@ mod tests {
         assert_eq!(plot.series.len(), 2);
         let single = panels(&plot.series, &[]);
         let totals = |components: &PlotComponents| -> Result<Vec<f64>> {
-            let shape = plot.geometry(components, &single, &[], false)?;
+            let shape = plot.geometry(components, &single, &[], &[], false)?;
             Ok(shape
                 .marks
                 .iter()
@@ -6641,7 +7039,7 @@ mod tests {
             scale: HistogramScale::Density,
             ..stacked.clone()
         };
-        let shape = plot.geometry(&density, &single, &[], false)?;
+        let shape = plot.geometry(&density, &single, &[], &[], false)?;
         let width = shape.edges[1] - shape.edges[0];
         let Marks::Bins { tops, .. } = shape.marks.last().unwrap() else {
             panic!("bins")
@@ -6650,10 +7048,10 @@ mod tests {
 
         // Geometry is cached by its statistical settings, and rebuilt when
         // they change.
-        let first = plot.geometry(&stacked, &single, &[], false)?;
+        let first = plot.geometry(&stacked, &single, &[], &[], false)?;
         assert!(std::sync::Arc::ptr_eq(
             &first,
-            &plot.geometry(&stacked, &single, &[], false)?
+            &plot.geometry(&stacked, &single, &[], &[], false)?
         ));
         let more_bins = PlotComponents {
             bins: 10,
@@ -6661,7 +7059,7 @@ mod tests {
         };
         assert!(!std::sync::Arc::ptr_eq(
             &first,
-            &plot.geometry(&more_bins, &single, &[], false)?
+            &plot.geometry(&more_bins, &single, &[], &[], false)?
         ));
 
         // Panels share their ranges, or fit their own; typed limits apply to
@@ -6675,8 +7073,9 @@ mod tests {
         let by_room = vec!["room".to_owned()];
         let rooms = panels(&plot.series, &by_room);
         assert_eq!(rooms.len(), 2);
-        let shape = plot.geometry(&PlotComponents::default(), &rooms, &by_room, false)?;
-        let ranges = |axes: &PlotAxes| panel_ranges(PlotType::Scatter, &shape, &rooms, axes, &[]);
+        let shape = plot.geometry(&PlotComponents::default(), &rooms, &by_room, &[], false)?;
+        let ranges =
+            |axes: &PlotAxes| panel_ranges(PlotType::Scatter, &shape, &rooms, None, axes, &[]);
         let shared = ranges(&PlotAxes::default())?;
         assert_eq!(shared[0], shared[1]);
         let own = ranges(&PlotAxes {
@@ -6759,7 +7158,7 @@ mod tests {
 
         // A designed layout: the second room first, a blank cell, then the
         // first room, in three columns, leaves the middle third empty.
-        let keys = panel_keys(&plot, &by_room);
+        let keys = panels_in_order(&plot, &by_room);
         assert_eq!(keys.len(), 2);
         let by_values = |key: &PanelKey| {
             Some(crate::plot_view::PanelRef::Values {
@@ -6962,7 +7361,7 @@ mod tests {
                 band,
                 ..PlotComponents::default()
             };
-            let shape = plot.geometry(&components, &single, &[], false)?;
+            let shape = plot.geometry(&components, &single, &[], &[], false)?;
             Ok(union(shape.extents.iter().map(|extent| extent.1)))
         };
         // A band widens the range it is drawn in.
@@ -7091,7 +7490,7 @@ mod tests {
                 band: ErrorBand::Ci,
                 ..PlotComponents::default()
             };
-            let shape = plot.geometry(&components, &panels(&plot.series, &[]), &[], false)?;
+            let shape = plot.geometry(&components, &panels(&plot.series, &[]), &[], &[], false)?;
             match (&shape.x_axis, named) {
                 (XAxis::Named(names), true) => assert_eq!(names[6], (6.0, "Sun")),
                 (XAxis::Numeric, false) => {}
@@ -7254,6 +7653,7 @@ mod tests {
             PlotType::Scatter,
             &shape,
             &rooms,
+            None,
             &PlotAxes::default(),
             &resolved,
         )?;
@@ -8170,7 +8570,7 @@ optional = true
             measured.general.clone(),
             vec![Some("µg/m³".into()), Some("°C".into())],
         );
-        let keys = panel_keys(&plot, &[]);
+        let keys = panels_in_order(&plot, &[]);
         assert_eq!(keys.len(), 4);
         for (index, key) in keys.iter().enumerate() {
             assert!(

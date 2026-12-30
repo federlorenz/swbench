@@ -76,7 +76,7 @@ fn prepared(
 fn blocks(plot: &PreparedPlot, settings: &PlotSettings) -> Result<Vec<(String, String, Block)>> {
     let panel: Vec<String> = settings.panel_variables().cloned().collect();
     let panels = plot_panels(plot, &panel);
-    let geometry = plot.geometry(&settings.components, &panels, &panel, false)?;
+    let geometry = plot.geometry(&settings.components, &panels, &panel, &[], false)?;
     let mut found = Vec::new();
     for (line, marks) in plot.series.iter().zip(&geometry.marks) {
         let Marks::Blocks(blocks) = marks else {
@@ -165,13 +165,14 @@ fn a_timelines_panels_have_their_own_rows_and_its_states_one_colour() -> Result<
     let plot = prepared(temp.path(), &revision, &settings)?;
     let panel = vec![field("arm")];
     let panels = plot_panels(&plot, &panel);
-    let geometry = plot.geometry(&settings.components, &panels, &panel, false)?;
+    let geometry = plot.geometry(&settings.components, &panels, &panel, &[], false)?;
     // From the bottom: the last panel's last row is the lowest.
     assert_eq!(geometry.rows, ["H2", "H1", "H4", "H3"]);
     let ranges = panel_ranges(
         PlotType::Timeline,
         &geometry,
         &panels,
+        None,
         &PlotAxes::default(),
         &[],
     )?;
@@ -194,14 +195,14 @@ fn a_timelines_panels_have_their_own_rows_and_its_states_one_colour() -> Result<
     settings.groups.clear();
     let plot = prepared(temp.path(), &revision, &settings)?;
     let panels = plot_panels(&plot, &[]);
-    let geometry = plot.geometry(&settings.components, &panels, &[], false)?;
+    let geometry = plot.geometry(&settings.components, &panels, &[], &[], false)?;
     assert_eq!(geometry.rows, ["H2", "H4", "H3", "H1"]);
     // A grouping column that makes no panels names rows of its own.
     settings.groups = [field("arm")].into();
     settings.components.row_order = RowOrder::Name;
     let plot = prepared(temp.path(), &revision, &settings)?;
     let panels = plot_panels(&plot, &[]);
-    let geometry = plot.geometry(&settings.components, &panels, &[], false)?;
+    let geometry = plot.geometry(&settings.components, &panels, &[], &[], false)?;
     assert_eq!(geometry.rows[3], "Control · H3");
     assert_eq!(geometry.row_title, "readings_arm · readings_household");
     Ok(())
