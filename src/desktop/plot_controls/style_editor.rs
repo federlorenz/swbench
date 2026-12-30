@@ -656,6 +656,16 @@ pub(in crate::desktop) fn style_controls(
                 &mut lines.fit,
                 AutoLine::new(series_color, 2.0),
             );
+            heading(ui, "Smooth trend");
+            line_editor(
+                ui,
+                "scatter_trend",
+                &mut lines.trend,
+                AutoLine {
+                    dash: Dash::Dashed,
+                    ..AutoLine::new(series_color, 2.0)
+                },
+            );
             heading(ui, "Y = X, or no difference");
             let identity = Color {
                 rgb: foreground,

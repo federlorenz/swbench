@@ -1377,6 +1377,10 @@ struct Scatter {
     /// log10 on a log colour scale. None where the points are drawn.
     density: Option<Vec<([f64; 4], f64)>>,
     fit: Option<LinearFit>,
+    /// The fitted line's confidence band, when shown.
+    band: Option<Box<crate::scatter_fit::Uncertainty>>,
+    /// The smooth trend's corners, when shown.
+    trend: Option<Vec<(f64, f64)>>,
     agreement: Option<Agreement>,
     errors: Option<crate::scatter_fit::ErrorMetrics>,
     /// The X range of the points, which a fitted line spans.

@@ -1818,6 +1818,51 @@ fn components_controls(
                 ScatterFit::ALL,
                 ScatterFit::label,
             );
+            if components.fit == ScatterFit::Deming {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Error variance ratio, Y ÷ X");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut components.error_ratio)
+                            .hint_text("needed")
+                            .desired_width(60.0),
+                    );
+                });
+                ui.weak(
+                    "The variance of Y's measurement errors divided by that of X's: 1 if both \
+                     are equally noisy, 4 if Y's errors are twice as large. Two units of one \
+                     sensor side by side show how noisy it is. On log axes it is of the errors \
+                     of the logs, so 1 means the same percentage error.",
+                );
+            }
+            if components.fit != ScatterFit::None {
+                ui.checkbox(&mut components.fit_band, "95% confidence band")
+                    .on_hover_text(
+                        "How uncertain the line itself is, not how far single points lie from \
+                         it. With the equation, the slope's and intercept's intervals are \
+                         written too.",
+                    );
+                if components.fit_band {
+                    ui.weak(
+                        "It takes the points as independent. Readings minutes apart are not, \
+                         so the band comes out too narrow: aggregate them first, such as to \
+                         one value per household or day.",
+                    );
+                }
+            }
+            ui.checkbox(&mut components.trend, "Smooth trend (LOWESS)")
+                .on_hover_text(
+                    "A curve that follows the points without assuming a shape, and shows \
+                     whether a straight line suits them. Outliers count less.",
+                );
+            if components.trend {
+                number(
+                    ui,
+                    "Share of points for each part",
+                    &mut components.trend_span,
+                    PlotComponents::TREND_SPANS,
+                    " %",
+                );
+            }
             ui.checkbox(
                 &mut components.fit_summary,
                 if agreement {

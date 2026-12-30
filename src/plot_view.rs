@@ -426,11 +426,13 @@ choice! {
 }
 
 choice! {
-    /// A straight line fitted to each group's scatter points.
+    /// A straight line fitted to each group's scatter points. Deming's
+    /// allows for errors in both X and Y, and needs `error_ratio`.
     ScatterFit {
         None => "None",
         Linear => "Least squares",
         Origin => "Least squares through zero",
+        Deming => "Deming: errors in both X and Y",
     }
 }
 
@@ -448,6 +450,14 @@ choice! {
         Points => "Each point",
         Density => "Density: points in each cell",
     }
+}
+
+/// The share of points, in percent, that a trend goes by until set: two
+/// thirds, as in R.
+const TREND_SPAN: u32 = 67;
+
+fn is_default_span(span: &u32) -> bool {
+    *span == TREND_SPAN
 }
 
 fn is_default_cells(cells: &u32) -> bool {
@@ -572,6 +582,22 @@ pub struct PlotComponents {
     /// Bland–Altman plot.
     pub identity_line: bool,
     pub fit: ScatterFit,
+    /// For a Deming fit, the variance of Y's measurement errors divided by
+    /// that of X's: 1 where both are equally noisy. Only the user knows it:
+    /// ask, never assume one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub error_ratio: String,
+    /// Shade the 95% confidence band of each fitted line, and write its
+    /// slope's and intercept's intervals with the equation.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fit_band: bool,
+    /// Draw a smooth trend (LOWESS) through each group's points.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trend: bool,
+    /// What percentage of the points each part of the trend goes by: more
+    /// for a smoother one.
+    #[serde(skip_serializing_if = "is_default_span")]
+    pub trend_span: u32,
     /// Write each fit's equation, R² and count in the plot.
     pub fit_summary: bool,
     /// Write each group's bias, mean absolute error and root mean square
@@ -653,6 +679,10 @@ impl Default for PlotComponents {
             log_density: false,
             identity_line: false,
             fit: ScatterFit::default(),
+            error_ratio: String::new(),
+            fit_band: false,
+            trend: false,
+            trend_span: TREND_SPAN,
             fit_summary: true,
             error_metrics: false,
             cell_statistic: BarStatistic::default(),
@@ -677,6 +707,7 @@ impl PlotComponents {
     pub const OPACITY: std::ops::RangeInclusive<u32> = 5..=100;
     pub const BINS: std::ops::RangeInclusive<u32> = 1..=500;
     pub const DENSITY_CELLS: std::ops::RangeInclusive<u32> = 5..=200;
+    pub const TREND_SPANS: std::ops::RangeInclusive<u32> = 5..=100;
     pub const DECIMALS: std::ops::RangeInclusive<u32> = 0..=6;
 
     pub fn validate(&self) -> anyhow::Result<()> {
@@ -705,6 +736,18 @@ impl PlotComponents {
             Self::DENSITY_CELLS.contains(&self.density_cells),
             "Density cells must be between 5 and 200 across"
         );
+        anyhow::ensure!(
+            Self::TREND_SPANS.contains(&self.trend_span),
+            "The trend's span must be between 5 and 100% of the points"
+        );
+        if self.fit == ScatterFit::Deming {
+            self.error_ratio()?;
+            anyhow::ensure!(
+                self.scatter_view != ScatterView::Agreement,
+                "A Deming fit is of Y against X. For the Bland–Altman view, choose least \
+                 squares or no line."
+            );
+        }
         // Only the plot knows whether its colours are times.
         self.color_limits(false)
             .or_else(|error| self.color_limits(true).map_err(|_| error))?;
@@ -727,7 +770,9 @@ impl PlotComponents {
         mut series: impl Iterator<Item = usize>,
     ) -> bool {
         plot_type == PlotType::Scatter
-            && (self.fit != ScatterFit::None || self.scatter_view == ScatterView::Agreement)
+            && (self.fit != ScatterFit::None
+                || self.trend
+                || self.scatter_view == ScatterView::Agreement)
             && series.any(|series| series > 1)
     }
 
@@ -747,6 +792,23 @@ impl PlotComponents {
             .map_err(|_| anyhow::anyhow!("'{text}' is not a number to mark cells below"))?;
         anyhow::ensure!(value.is_finite(), "Mark cells below a finite number");
         Ok(Some(value))
+    }
+
+    /// The typed ratio of the variances of Y's and X's errors, which a
+    /// Deming fit cannot do without.
+    pub fn error_ratio(&self) -> anyhow::Result<f64> {
+        let text = self.error_ratio.trim();
+        anyhow::ensure!(
+            !text.is_empty(),
+            "A Deming fit needs the ratio of the error variances, Y ÷ X: 1 if both are \
+             equally noisy"
+        );
+        text.parse()
+            .ok()
+            .filter(|ratio: &f64| ratio.is_finite() && *ratio > 0.0)
+            .ok_or_else(|| {
+                anyhow::anyhow!("The error variance ratio '{text}' is not a number above zero")
+            })
     }
 
     /// Error bars apply to unstacked bars of means.
@@ -2036,11 +2098,47 @@ mod tests {
     }
 
     #[test]
+    fn a_deming_fit_asks_for_the_ratio_of_the_errors() {
+        let mut components = PlotComponents {
+            fit: ScatterFit::Deming,
+            ..PlotComponents::default()
+        };
+        let error = |components: &PlotComponents| components.validate().unwrap_err().to_string();
+        assert!(error(&components).contains("needs the ratio of the error variances"));
+        for wrong in ["0", "-1", "two", "inf", "NaN"] {
+            components.error_ratio = wrong.into();
+            assert!(
+                error(&components).contains("not a number above zero"),
+                "{wrong}"
+            );
+        }
+        components.error_ratio = " 0.5 ".into();
+        components.validate().unwrap();
+        assert_eq!(components.error_ratio().unwrap(), 0.5);
+        components.scatter_view = ScatterView::Agreement;
+        assert!(error(&components).contains("Y against X"));
+        // Other fits need none.
+        components.fit = ScatterFit::Linear;
+        components.error_ratio.clear();
+        components.validate().unwrap();
+        components.trend_span = 4;
+        assert!(components.validate().is_err());
+    }
+
+    #[test]
     fn a_scatter_plot_saves_only_what_it_sets() {
         // Views saved before coloured points and density are written as
         // they were.
         let components = serde_json::to_value(PlotComponents::default()).unwrap();
-        for name in ["scatter_marks", "density_cells", "log_density"] {
+        for name in [
+            "scatter_marks",
+            "density_cells",
+            "log_density",
+            "error_ratio",
+            "fit_band",
+            "trend",
+            "trend_span",
+        ] {
             assert!(components.get(name).is_none(), "{name}");
         }
         let general = serde_json::to_value(PlotGeneral::default()).unwrap();
