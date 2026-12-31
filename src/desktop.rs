@@ -51,9 +51,12 @@ pub fn launch_app(app: App) -> eframe::Result {
         extension,
     } = app;
     crate::set_app(identity).map_err(|error| eframe::Error::AppCreation(error.into()))?;
+    let settings = app_settings::AppSettings::load();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1260.0, 800.0])
-        .with_min_inner_size([870.0, 560.0])
+        .with_inner_size(settings.window.size())
+        .with_clamp_size_to_monitor_size(true)
+        .with_maximized(settings.window.maximized)
+        .with_min_inner_size(recent::WindowSettings::LEAST)
         .with_app_id(identity.slug);
     if let Some(icon) = window_icon(icon_png) {
         viewport = viewport.with_icon(icon);
@@ -69,8 +72,8 @@ pub fn launch_app(app: App) -> eframe::Result {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             cc.egui_ctx.set_style(workbench_style(true));
             cc.egui_ctx.set_zoom_factor(1.1);
-            let settings = app_settings::AppSettings::load();
             let mut desktop = Desktop {
+                window_as_opened: settings.window,
                 background: background::KeptViews::new(settings.background_limit()),
                 app_settings: settings,
                 style_presets: style_presets::StylePresets::load(),
@@ -812,8 +815,10 @@ mod note_mouse;
 mod plot_controls;
 mod plot_display;
 mod plot_render;
+mod recent;
 #[cfg(test)]
 mod reference_renders;
+use recent::RecentKind;
 mod scan_dialogs;
 mod shared_filters;
 mod shared_plots;
@@ -931,6 +936,10 @@ struct Desktop {
     reveal_section: bool,
     /// Whether the sidebars' widths changed since the settings were saved.
     sidebars_changed: bool,
+    /// Whether the recent datasets and projects changed since then.
+    recent_changed: bool,
+    /// The window's saved size and state, before this run changed them.
+    window_as_opened: recent::WindowSettings,
     scan_progress: Option<Receiver<ingest::ScanProgress>>,
     scan_cancellation: Option<Arc<ingest::ScanCancellation>>,
     /// Set by a running scan that asks which processors to use.
@@ -1121,6 +1130,8 @@ impl Default for Desktop {
             extension: None,
             reveal_section: false,
             sidebars_changed: false,
+            recent_changed: false,
+            window_as_opened: Default::default(),
             scan_progress: None,
             scan_cancellation: None,
             processor_choice: Arc::default(),
@@ -1619,6 +1630,7 @@ impl Desktop {
                 if let Some(workspace) = workspace {
                     let path = PathBuf::from(self.open_path.trim());
                     self.open_from_file(doc, *revision, workspace, &path);
+                    self.note_recent(RecentKind::Dataset, &path);
                 } else {
                     self.open_document(doc, *revision, None);
                     self.open.document_path = self.open_view_path.trim().to_owned();
@@ -1693,6 +1705,7 @@ impl Desktop {
                 self.open.saved_form = self.saving_form.take();
                 self.resume = self.after_save.take();
                 self.open.project_path = path.to_string_lossy().into_owned();
+                self.note_recent(RecentKind::Dataset, &path);
                 self.status = format!("Dataset saved to {}.", path.display());
             }
             Ok(Finished::UpasLoaded(updates)) => {
@@ -2166,14 +2179,16 @@ fn browsable_path_input(
 impl eframe::App for Desktop {
     /// A local model's server stops with the app.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // The sidebars as left, for next time.
-        if self.sidebars_changed {
+        // The sidebars and the window as left, for next time.
+        if self.sidebars_changed || self.window_as_opened != self.app_settings.window {
             let _ = self.app_settings.save();
         }
         self.local_models = Default::default();
     }
 
     fn update(&mut self, ctx: &egui::Context, parent: &mut eframe::Frame) {
+        self.app_settings.window.follow(ctx);
+        self.save_recent();
         self.poll_scan_progress();
         self.poll();
         self.poll_local_models();

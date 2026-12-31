@@ -113,6 +113,7 @@ impl Desktop {
                     ui.close_menu();
                 }
             }
+            self.recent_menu(ui, ctx, super::RecentKind::Project);
             let open = self.projects.project.is_some();
             if ui
                 .add_enabled(open, egui::Button::new("Show project"))
@@ -275,7 +276,6 @@ impl Desktop {
         self.go_to_project(ctx, Next::Open(folder));
     }
 
-    #[cfg(test)]
     pub(super) fn open_project(&mut self, ctx: &egui::Context, folder: &Path) {
         self.go_to_project(ctx, Next::Open(folder.to_owned()));
     }
@@ -347,8 +347,13 @@ impl Desktop {
             Ok(project) => {
                 self.status = format!("Opened the project {}.", project.name());
                 self.error = false;
+                let folder = project.folder().to_owned();
                 self.projects.project = Some(project);
                 self.projects.shown = true;
+                // The demo is a new copy each time.
+                if !self.demo_project_is_open() {
+                    self.note_recent(super::RecentKind::Project, &folder);
+                }
                 self.open_project_datasets(ctx);
             }
             Err(error) => self.show_error(error),
@@ -1097,6 +1102,7 @@ mod tests {
         let mut app = Desktop::default();
         app.open_demo_project(&ctx, Some(STOVE_VIEW.into()));
         settle(&mut app, &ctx);
+        assert!(!app.has_recent());
         let project = app.projects.project.as_ref().unwrap();
         let folder = project.folder().to_owned();
         assert!(project.links_on());
@@ -1320,6 +1326,10 @@ mod tests {
         wait(&mut app);
         app.open_dataset_file(&ctx, &files[2], false);
         wait(&mut app);
+        // The project's own datasets are not listed beside it.
+        let recent = app.app_settings.recent.iter();
+        let recent: Vec<_> = recent.map(|recent| recent.path.file_name()).collect();
+        assert_eq!(recent, [files[2].file_name(), Some("trial".as_ref())]);
         // All three have changes.
         for at in 0..3 {
             app.show_dataset(at);

@@ -1664,6 +1664,11 @@ widths and open state are kept in `settings.toml` (under `[sidebars]`):
 saved when a sidebar opens or closes, and on quitting after a resize. The
 left sidebar starts 260 points wide and the right one 325. The right
 sidebar shows only beside a view or a combined figure.
+The window opens at the size it was left, maximized if it was (under
+`[window]`, saved on quitting). The datasets and projects opened or saved
+last are kept there too, by path: the first screen lists five, and **Open
+recent** in the **Dataset** and **Project** menus up to ten, with **Clear this
+list**. The demo dataset and project are not listed.
 **Activity** controls the scan and operation log.
 Older table views display imported
 records without applying historical analysis settings.
