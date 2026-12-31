@@ -172,9 +172,15 @@ demo's views or how plots are drawn, draw them again with
    saying to divide by a unit instead (`elapsed / minutes(1)`). `elapsed`
    is a reserved name: folder tags, scan tags and added columns cannot use
    it.
-   The display icon beside **Undo** and **Redo** switches a Full or
-   Simplified view between **Table**, which a view shows first, and
-   **Plot**. Each tab keeps its own choice. Table preparation and viewport
+   The bar above a Full or Simplified view has its name, its number of rows
+   (`715 of 1,155 rows` where filters alone took some out) and a switch
+   between **Table**, which a view shows first, and **Plot**. Under it is what
+   the applied steps do: column steps, filters, summaries, the sort and the
+   chosen columns, in the order the table is made. Click one to open its form;
+   the **×** of a filter, sort or choice of columns takes it off, as a step
+   that Undo takes back. A summary, and the filters before it, come out under
+   **History**. The number of rows is not shown until the table was prepared.
+   Each tab keeps its own choice. Table preparation and viewport
    reads run only while **Table** is shown. A prepared table and a
    prepared plot are kept while hidden, so switching between **Table** and
    **Plot** shows them again at once unless the view's settings changed
@@ -196,12 +202,11 @@ demo's views or how plots are drawn, draw them again with
    in the user's configuration folder (`~/.config/swbench` on
    Linux, `~/Library/Application Support/SWBench` on macOS,
    `%APPDATA%\SWBench` on Windows, or the file named by
-   `SWBENCH_SETTINGS`). The right sidebar shows the
+   `SWBENCH_SETTINGS`). While the plot is shown, the right sidebar has the
    **General** and **Grouping** (What is plotted), **Axes**, **Reference
    lines**, **Notes** and **Legend** (Axes and legend), and **Visual**, **Canvas**,
-   **Components**, **Panel** and **Style** (Look) sections, in **Table** mode
-   as well as **Plot** mode; with the table shown,
-   **Show plot** at its top switches to the plot. Use **General** to choose a plot type and
+   **Components**, **Panel** and **Style** (Look) sections; the table has
+   that room to itself. Use **General** to choose a plot type and
    axes from the active view's columns. Use **Grouping** to select any of
    those columns. Use **Apply** in each plot section to commit its settings.
    **History**, **Undo** and **Redo** are the view's, table and plot steps
@@ -1666,7 +1671,7 @@ dot of unapplied changes; a click opens the sidebar at that section. The
 widths and open state are kept in `settings.toml` (under `[sidebars]`):
 saved when a sidebar opens or closes, and on quitting after a resize. The
 left sidebar starts 260 points wide and the right one 325. The right
-sidebar shows only beside a view or a combined figure.
+sidebar shows only beside a view's plot or a combined figure.
 The window opens at the size it was left, maximized if it was (under
 `[window]`, saved on quitting). The datasets and projects opened or saved
 last are kept there too, by path: the first screen lists five, and **Open

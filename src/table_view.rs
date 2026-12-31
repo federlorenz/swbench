@@ -500,7 +500,7 @@ impl ColumnEdit {
         }
     }
 
-    fn label(&self) -> String {
+    pub(crate) fn label(&self) -> String {
         let action = match self {
             Self::Add { .. } => "Add",
             Self::Map { .. } => "Map",

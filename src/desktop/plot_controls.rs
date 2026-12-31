@@ -2643,18 +2643,6 @@ impl Desktop {
             return;
         };
         let idle = self.job.is_none();
-        let mut show_plot = false;
-        let showing_plot = self.table_display() == super::ViewDisplay::Plot;
-        if self.table_display() == super::ViewDisplay::Table {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong("Plot");
-                ui.weak("The table is shown.");
-                show_plot = ui
-                    .add_enabled(idle || self.preparing_table, egui::Button::new("Show plot"))
-                    .on_hover_text("Show the plot of these settings in place of the table")
-                    .clicked();
-            });
-        }
         // Undo, Redo and the steps are the view's, in the toolbar and the
         // left sidebar's History.
         let mut action = None;
@@ -2734,7 +2722,7 @@ impl Desktop {
         } else {
             Default::default()
         };
-        let can_place = showing_plot && display.takes_notes(view);
+        let can_place = display.takes_notes(view);
         let placing = display.note_mouse.placing;
         let mut placing = placing.filter(|&(of, _)| of == view).map(|(_, note)| note);
         let categories = display.plot_categories(view);
@@ -3313,9 +3301,6 @@ impl Desktop {
         }
         if notes_open {
             self.open.plot_display.note_mouse.placing = placing.map(|note| (view, note));
-        }
-        if show_plot {
-            self.cycle_view_display(view);
         }
     }
 }
