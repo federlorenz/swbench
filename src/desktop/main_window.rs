@@ -430,10 +430,10 @@ impl Desktop {
                 false
             },
         );
-        // Only a view's plot settings and a figure's look go there: other
-        // tabs leave the room to their contents.
+        // Only the settings of a plot shown and a figure's look go there: a
+        // table and the other tabs have the room.
         let has_right = match self.open.tab {
-            Tab::Table => matches!(display, ViewDisplay::Plot | ViewDisplay::Table),
+            Tab::Table => display == ViewDisplay::Plot,
             Tab::Combined => true,
             _ => false,
         };
@@ -453,8 +453,6 @@ impl Desktop {
                             self.plot_rail(ui)
                         };
                     }
-                    // Plot settings beside the table too, to set up a plot
-                    // before showing it.
                     if figure {
                         ui.add_enabled_ui(!modal_open, |ui| self.figure_sidebar(ui, true));
                     } else {
@@ -717,11 +715,13 @@ mod sidebar_tests {
             assert!((width - (1200.0 - left)).abs() < 2.0, "{width}");
         }
         app.open.tab = Tab::Table;
-        for display in [ViewDisplay::Table, ViewDisplay::Plot] {
+        // Beside a view's plot, and not its table.
+        let width = central_width(&mut app, ViewDisplay::Plot);
+        assert!((width - (1200.0 - left - right)).abs() < 2.0, "{width}");
+        for display in [ViewDisplay::Table, ViewDisplay::Nothing] {
             let width = central_width(&mut app, display);
-            assert!((width - (1200.0 - left - right)).abs() < 2.0, "{width}");
+            assert!((width - (1200.0 - left)).abs() < 2.0, "{width}");
         }
-        assert!((central_width(&mut app, ViewDisplay::Nothing) - (1200.0 - left)).abs() < 2.0);
         app.open.tab = Tab::Combined;
         let width = central_width(&mut app, ViewDisplay::Nothing);
         assert!((width - (1200.0 - left - right)).abs() < 2.0, "{width}");

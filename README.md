@@ -69,7 +69,7 @@ Installers for Windows, macOS and Linux are on the [Releases page](https://githu
 2. choose what to make a dataset from, on the first screen or under **Dataset → New dataset**: a folder of logfiles, a CSV or Excel file, or an ODK form, entity list or export.
 3. Check the sources and their metadata on the **Sources** tab.
 4. Use the **+** icon in the left sidebar to open a **Full** or **Simplified** view of the readings, then shape the table.
-5. Set up a plot in the right sidebar and press **Show plot**.
+5. Press **Plot** above the table and set the plot up in the right sidebar.
 6. Save your work with **Dataset → Save dataset**.
 7. To use several datasets together, choose **Project → New project…**, add them, and link them on the project's map.
 

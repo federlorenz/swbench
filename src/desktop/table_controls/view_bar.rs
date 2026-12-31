@@ -5,13 +5,16 @@ use crate::{
     desktop::{imported_row_count, Desktop, ViewDisplay},
     summary::thousands,
     table_view::{
-        Aggregation, ColumnEdit, Statistic, StepSection, TableEdit, TableHistory, TableSettings,
+        Aggregation, ColumnEdit, OwnedFilter, Statistic, StepSection, TableEdit, TableSettings,
     },
 };
 use eframe::egui;
 
 /// The longest text on a chip, in characters; hovering tells the rest.
-const CHIP_LENGTH: usize = 44;
+const CHIP_LENGTH: usize = 64;
+/// The height of a chip, and the width of the button that takes one off.
+const CHIP_HEIGHT: f32 = 20.0;
+const CROSS_WIDTH: f32 = 18.0;
 
 /// One thing that the steps do to the table, in few words.
 #[derive(Debug, PartialEq)]
@@ -32,12 +35,7 @@ enum Opens {
 }
 
 /// What the applied steps do, in the order that the table is made.
-fn chips(history: &TableHistory, settings: &TableSettings) -> Vec<Chip> {
-    let applied = history.edits()[..history.cursor()].iter().enumerate();
-    let mut summaries: Vec<usize> = applied
-        .filter(|(_, edit)| matches!(edit, TableEdit::Aggregate { .. }))
-        .map(|(index, _)| index)
-        .collect();
+fn chips(settings: &TableSettings) -> Vec<Chip> {
     let mut stages = Vec::new();
     let mut stage = settings;
     loop {
@@ -51,13 +49,13 @@ fn chips(history: &TableHistory, settings: &TableSettings) -> Vec<Chip> {
                 label: full.clone(),
                 full,
                 opens: Opens::Section(Section::Aggregate),
-                remove: summaries.pop().map(Action::Remove),
+                remove: None,
             });
         }
         chips.extend(column_steps(&stage.column_edits));
         for (index, filter) in stage.filters.iter().enumerate() {
             chips.push(Chip {
-                label: super::filter_label(filter),
+                label: filter_in_words(filter),
                 full: filter.in_full(),
                 opens: if last {
                     Opens::Filter(filter.field.clone())
@@ -84,7 +82,16 @@ fn chips(history: &TableHistory, settings: &TableSettings) -> Vec<Chip> {
     stages.into_iter().rev().flatten().collect()
 }
 
-/// A summary, such as "mean of PM2.5 by site, every hour".
+/// A filter by its column's name as shown, such as "Datetime < 2026-01-06".
+fn filter_in_words(filter: &OwnedFilter) -> String {
+    let words = filter.label();
+    match words.strip_prefix(filter.field.as_str()) {
+        Some(rest) => format!("{}{rest}", heading(&filter.field)),
+        None => words,
+    }
+}
+
+/// A summary, such as "Mean of PM2.5 by site, every hour".
 fn summary_in_words(summary: &Aggregation) -> String {
     let listed = |names: Vec<String>, few: usize, many: &str| match names.len() {
         count if count <= few => names.join(", "),
@@ -128,7 +135,12 @@ fn summary_in_words(summary: &Aggregation) -> String {
         let parts = parts.map(|part| part.label().to_lowercase()).collect();
         words += &format!(", by {}", listed(parts, 2, "calendar parts"));
     }
-    words
+    // Its first letter large, as the other chips have it.
+    let mut letters = words.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => words,
+    }
 }
 
 /// The steps that make or change columns: one by its name, several counted.
@@ -250,13 +262,8 @@ impl Desktop {
         let Some(view) = view else {
             return;
         };
-        let chips = self
-            .open
-            .document
-            .as_ref()
-            .and_then(|doc| doc.table_history(view))
-            .zip(state.as_ref())
-            .map(|(history, state)| chips(history, &state.settings))
+        let chips = state
+            .map(|state| chips(&state.settings))
             .unwrap_or_default();
         let (open, remove) = show_chips(ui, chips, self.job.is_none());
         if switch {
@@ -284,26 +291,49 @@ fn show_chips(ui: &mut egui::Ui, chips: Vec<Chip>, idle: bool) -> (Option<Opens>
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
             for (index, chip) in chips.into_iter().enumerate() {
-                let once = matches!(chip.remove, Some(Action::Remove(_)));
-                ui.push_id(index, |ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    let button = egui::Button::new(shortened(&chip.label)).small();
-                    let about = format!("{}\n\nClick to change it", chip.full);
-                    if ui.add(button).on_hover_text(about).clicked() {
-                        open = Some(chip.opens);
-                    }
-                    if let Some(action) = chip.remove {
-                        let about = if once {
-                            "Take this step out. The steps after it are applied again without \
-                             it. Undo does not bring it back."
-                        } else {
-                            "Take it off"
+                let text = egui::RichText::new(shortened(&chip.label));
+                let galley = egui::WidgetText::from(text.clone()).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Body,
+                );
+                let cross = if chip.remove.is_some() {
+                    CROSS_WIDTH
+                } else {
+                    0.0
+                };
+                let most = ui.max_rect().width() - cross;
+                let width = (galley.size().x + 2.0 * ui.spacing().button_padding.x).min(most);
+                // Both buttons at once, so that they stay on one line.
+                let size = egui::vec2(width + cross, CHIP_HEIGHT);
+                let layout = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(size, layout, |ui| {
+                    ui.push_id(index, |ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.spacing_mut().interact_size.y = CHIP_HEIGHT;
+                        let button = egui::Button::new(text).small().truncate();
+                        let taken_out = match &chip.remove {
+                            Some(_) => "",
+                            None => ", or take it out under History",
                         };
-                        let cross = egui::Button::new("×").small();
-                        if ui.add(cross).on_hover_text(about).clicked() {
-                            remove = Some(action);
+                        let about = format!("{}\n\nClick to change it{taken_out}", chip.full);
+                        let size = [width, CHIP_HEIGHT];
+                        if ui.add_sized(size, button).on_hover_text(about).clicked() {
+                            open = Some(chip.opens);
                         }
-                    }
+                        if let Some(action) = chip.remove {
+                            let button = egui::Button::new("×").small();
+                            let size = [CROSS_WIDTH, CHIP_HEIGHT];
+                            if ui
+                                .add_sized(size, button)
+                                .on_hover_text("Take it off")
+                                .clicked()
+                            {
+                                remove = Some(action);
+                            }
+                        }
+                    });
                 });
             }
         });
@@ -316,7 +346,7 @@ mod tests {
     use super::*;
     use crate::{
         dataset::{Condition, Value},
-        table_view::{OwnedFilter, Sort, TableLayout, TimeBasis, TimeBin, TimeUnit},
+        table_view::{Sort, TableHistory, TableLayout, TimeBasis, TimeBin, TimeUnit},
     };
     use anyhow::Result;
 
@@ -362,7 +392,7 @@ mod tests {
     }
 
     fn shown(history: &TableHistory) -> Vec<Chip> {
-        chips(history, &history.settings().unwrap())
+        chips(&history.settings().unwrap())
     }
 
     fn labels(history: &TableHistory) -> Vec<String> {
@@ -418,14 +448,14 @@ mod tests {
             words,
             [
                 "site is site-a",
-                "mean of pm25 by site, every hour",
+                "Mean of pm25 by site, every hour",
                 "site is site-b"
             ]
         );
-        // The first is in the history; the summary goes as a step.
+        // Those before the summary, and itself, come out in the history.
         assert_eq!(chips[0].opens, Opens::Section(Section::History));
         assert!(chips[0].remove.is_none());
-        assert_eq!(chips[1].remove, Some(Action::Remove(2)));
+        assert!(chips[1].remove.is_none());
         assert_eq!(chips[2].opens, Opens::Filter("site".into()));
         // Undone steps are not in force.
         history.undo();

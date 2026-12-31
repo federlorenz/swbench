@@ -1,10 +1,10 @@
 # Plots
 
-Every view can also be shown as a plot: use the display icon beside **Undo** and **Redo** to switch between **Table** and **Plot**. The plot draws the table as it is after its filters, calculations and aggregation, so to plot hourly means, aggregate first and plot the result.
+Every view can also be shown as a plot: switch between **Table** and **Plot** at the top right of the view. The plot draws the table as it is after its filters, calculations and aggregation, so to plot hourly means, aggregate first and plot the result.
 
 ## Making a plot
 
-The right sidebar sets up the plot, one section at a time, whether the table or the plot is shown: with the table shown, set the plot up and press **Show plot** at the top of the sidebar to see it. Each section has its own **Apply**, and each applied section is a step, so **Undo** reaches it and a saved view keeps it. A section with changes not yet applied has a dot on its header, and the bar at the bottom of the sidebar lists it until you apply or discard them.
+Press **Plot**, and the right sidebar sets the plot up, one section at a time. For a quick plot of one column, click its name in the table. Each section has its own **Apply**, and each applied section is a step, so **Undo** reaches it and a saved view keeps it. A section with changes not yet applied has a dot on its header, and the bar at the bottom of the sidebar lists it until you apply or discard them.
 
 Lists of columns, here and in the table's sections, start with a search field: type part of a name to narrow a long list.
 
