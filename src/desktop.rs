@@ -551,6 +551,12 @@ fn toggle_section<T: Copy + PartialEq>(
 /// Ctrl-click (Cmd-click on a Mac) opens or closes one and leaves the rest.
 /// `expanded` is the section opened last; the others kept open are in the
 /// sidebar's memory.
+/// The id of a request to bring the section just opened from elsewhere, such
+/// as a column's menu, into view.
+fn reveal_section() -> egui::Id {
+    egui::Id::new("reveal section")
+}
+
 fn sidebar_sections<T: Copy + Eq + std::hash::Hash + Send + Sync + 'static>(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash,
@@ -590,8 +596,18 @@ fn sidebar_sections<T: Copy + Eq + std::hash::Hash + Send + Sync + 'static>(
                 toggle_section(expanded, &mut kept, section, several);
             }
             if *expanded == Some(section) || kept.contains(&section) {
-                ui.push_id(section, |ui| body(ui, section));
+                let shown = ui.push_id(section, |ui| body(ui, section)).response;
                 ui.add_space(4.0);
+                let reveal = *expanded == Some(section)
+                    && ui.data_mut(|data| data.remove_temp::<()>(reveal_section()).is_some());
+                if reveal {
+                    let header = egui::vec2(0.0, 36.0);
+                    let all = egui::Rect::from_min_max(shown.rect.min - header, shown.rect.max);
+                    // Its header at least, for a form longer than the sidebar.
+                    let align =
+                        (all.height() > ui.clip_rect().height()).then_some(egui::Align::TOP);
+                    ui.scroll_to_rect(all, align);
+                }
             }
         }
     });
@@ -768,6 +784,7 @@ enum Finished {
 mod app_settings;
 mod background;
 mod bundled_schemas;
+mod column_menu;
 mod combined_view;
 mod coverage_view;
 mod dataset_dialogs;
@@ -910,6 +927,8 @@ struct Desktop {
     /// The running app's words, and its menus, tabs and windows.
     words: AppWords,
     extension: Option<Box<dyn Extension>>,
+    /// Bring the open section of the left sidebar into view next.
+    reveal_section: bool,
     /// Whether the sidebars' widths changed since the settings were saved.
     sidebars_changed: bool,
     scan_progress: Option<Receiver<ingest::ScanProgress>>,
@@ -1100,6 +1119,7 @@ impl Default for Desktop {
             opening_replaces: false,
             words: AppWords::default(),
             extension: None,
+            reveal_section: false,
             sidebars_changed: false,
             scan_progress: None,
             scan_cancellation: None,
@@ -1919,12 +1939,26 @@ impl Desktop {
             Vec::new()
         };
         let painted = table_grid::Highlights::new(&highlights, ui.visuals());
+        let idle = ui.is_enabled() && self.job.is_none();
         table.set_highlights(highlights);
         let names = table.index.fields();
         let column_count = names.len();
+        let view = doc.active_view();
+        let kinds = table.index.field_kinds();
+        let menus = (configured && ready && idle && view != 0)
+            .then(|| doc.table_history(view)?.settings().ok())
+            .flatten()
+            .map(|settings| column_menu::ColumnMenus {
+                sort: settings.sort,
+                time: column_menu::time_column(&names, &kinds),
+                can_hide: names.len() > 1,
+            });
         let (drawn, visible_columns, clicked) = table.grid.show(
             ui,
-            egui::Id::new(("records", session, doc.active_view())),
+            table_grid::GridId {
+                table: egui::Id::new(("records", session, view)),
+                view: egui::Id::new(("records of", &revision.id, view)),
+            },
             &names,
             table.index.row_count(),
             &table.cache,
@@ -1935,7 +1969,12 @@ impl Desktop {
                 .as_ref()
                 .filter(|_| self.app_settings.column_notes)
                 .map(|(_, notes)| notes),
+            menus.as_ref(),
         );
+        let chosen = clicked.column.map(|(column, action)| {
+            let time = menus.as_ref().and_then(|menus| menus.time.clone());
+            (names[column].to_owned(), kinds[column], time, action)
+        });
         if !self.row_actions.is_empty() {
             let shown = extension::TableReader::new(
                 names.iter().map(|name| (*name).to_owned()).collect(),
@@ -1995,6 +2034,9 @@ impl Desktop {
                 },
                 ctx,
             );
+        }
+        if let Some((field, kind, time, action)) = chosen {
+            self.column_action(view, &field, kind, time.as_deref(), action);
         }
     }
 

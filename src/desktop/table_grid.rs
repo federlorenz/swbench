@@ -1,7 +1,9 @@
+use super::column_menu::{ColumnAction, ColumnMenus};
 use super::{table_controls::heading, RowCache, TableRange, TABLE_ROW_HEIGHT};
 use crate::{dataset::FieldKind, model::IDENTIFIER, table_view::ColumnHighlight};
 use eframe::egui::{self, pos2, Rect};
 use egui_extras::{Column, TableBuilder};
+use std::collections::BTreeMap;
 
 const TYPE_HEIGHT: f32 = 18.0;
 const HEADER_HEIGHT: f32 = 25.0;
@@ -87,6 +89,8 @@ pub(super) struct Clicked {
     pub(super) link: Option<(usize, usize)>,
     /// A row and column, and which of the actions was chosen there.
     pub(super) action: Option<(usize, usize, usize)>,
+    /// A column, and what was chosen in its name's menu.
+    pub(super) column: Option<(usize, ColumnAction)>,
 }
 
 /// Column positions for the entire table. egui lays out one strip per row,
@@ -94,6 +98,25 @@ pub(super) struct Clicked {
 pub(super) struct TableGrid {
     edges: Vec<f32>,
     kinds: Vec<FieldKind>,
+    /// The widths set with the mouse, by column name.
+    widths: BTreeMap<String, f32>,
+    /// Whether the grid has been drawn.
+    drawn: bool,
+}
+
+/// How a view's table was left, for the table its next step makes: how far
+/// it was scrolled sideways, and the widths set with the mouse.
+#[derive(Clone, Default)]
+struct Left {
+    offset: f32,
+    widths: BTreeMap<String, f32>,
+}
+
+/// The ids of a table as prepared, and of the view it is of.
+#[derive(Clone, Copy)]
+pub(super) struct GridId {
+    pub(super) table: egui::Id,
+    pub(super) view: egui::Id,
 }
 
 impl TableGrid {
@@ -110,7 +133,37 @@ impl TableGrid {
             };
             edges.push(edges.last().unwrap() + width + CELL_GAP);
         }
-        Self { edges, kinds }
+        Self {
+            edges,
+            kinds,
+            widths: BTreeMap::new(),
+            drawn: false,
+        }
+    }
+
+    /// Give a column a width, at least the narrowest; the ones after it move.
+    fn set_width(&mut self, column: usize, width: f32) {
+        let edge = self.edges[column] + width.max(MIN_WIDTH) + CELL_GAP;
+        let delta = edge - self.edges[column + 1];
+        for position in &mut self.edges[column + 1..] {
+            *position += delta;
+        }
+    }
+
+    /// On its first drawing, take up the widths the view's table before it
+    /// had, and return how far to scroll sideways to stay where that was.
+    fn resume(&mut self, ui: &egui::Ui, id: GridId, names: &[&str]) -> Option<f32> {
+        if std::mem::replace(&mut self.drawn, true) {
+            return None;
+        }
+        let left: Left = ui.data(|data| data.get_temp(id.view))?;
+        for (column, name) in names.iter().enumerate() {
+            if let Some(width) = left.widths.get(*name) {
+                self.set_width(column, *width);
+            }
+        }
+        self.widths = left.widths;
+        Some(left.offset)
     }
 
     fn visible_columns(&self, left: f32, right: f32) -> TableRange {
@@ -157,6 +210,85 @@ impl TableGrid {
         cell.add(label.truncate())
     }
 
+    /// A column's name, which a click opens a menu on; returns what was
+    /// chosen there.
+    fn menu_cell(
+        &self,
+        ui: &mut egui::Ui,
+        (column, name): (usize, &str),
+        title: egui::RichText,
+        tint: Option<Tint>,
+        menus: &ColumnMenus,
+    ) -> Option<ColumnAction> {
+        let row = ui.max_rect();
+        let rect = Rect::from_min_max(
+            pos2(row.left() + self.edges[column] - CELL_GAP / 2.0, row.top()),
+            pos2(
+                row.left() + self.edges[column + 1] - CELL_GAP * 1.5,
+                row.bottom(),
+            ),
+        );
+        let id = ui.id().with(("column menu", column));
+        let popup = id.with("popup");
+        let open = ui.memory(|memory| memory.is_popup_open(popup));
+        let response = ui.interact(rect, id, egui::Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, heading(name))
+        });
+        let active = open || response.hovered();
+        if active && tint.is_none() {
+            let fill = ui.visuals().widgets.hovered.weak_bg_fill;
+            ui.painter()
+                .with_clip_rect(ui.clip_rect())
+                .rect_filled(rect, 2.0, fill);
+        }
+        self.draw_tinted_cell(ui, column, egui::Label::new(title).selectable(false), tint);
+        // An arrow for the menu under the mouse, or for the sort.
+        let sorted = menus.sorted(name);
+        if active || sorted.is_some() {
+            let size = 8.0;
+            let centre = pos2(rect.right() - size, rect.center().y);
+            let up = !active && sorted == Some(false);
+            let way = if up { -1.0 } else { 1.0 };
+            let half = egui::vec2(size / 2.0, size / 3.0 * way);
+            let under = match tint {
+                Some((fill, _)) => fill,
+                None if active => ui.visuals().widgets.hovered.weak_bg_fill,
+                None => ui.visuals().panel_fill,
+            };
+            let color = tint.map_or(ui.visuals().strong_text_color(), |(_, text)| text);
+            let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+            let behind = Rect::from_center_size(centre, egui::vec2(size * 2.0, rect.height()));
+            painter.rect_filled(behind, 0.0, under);
+            let points = vec![
+                centre - half,
+                pos2(centre.x + half.x, centre.y - half.y),
+                pos2(centre.x, centre.y + half.y),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                points,
+                color,
+                egui::Stroke::NONE,
+            ));
+        }
+        if response.clicked() || response.secondary_clicked() {
+            ui.memory_mut(|memory| memory.toggle_popup(popup));
+        }
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let close = egui::PopupCloseBehavior::CloseOnClick;
+        let kind = self.kinds[column];
+        let chosen =
+            egui::popup_below_widget(ui, popup, &response, close, |ui| menus.show(ui, name, kind));
+        if !open {
+            response.on_hover_text(match sorted {
+                Some(false) => format!("{}, sorted from the first", heading(name)),
+                Some(true) => format!("{}, sorted from the last", heading(name)),
+                None => heading(name).to_owned(),
+            });
+        }
+        chosen.flatten()
+    }
+
     /// A column's note in the notes row, in up to three lines, with all of it
     /// on hovering.
     fn draw_note(&self, ui: &mut egui::Ui, row: Rect, column: usize, note: &str) {
@@ -182,12 +314,13 @@ impl TableGrid {
     /// Draw the grid; returns the rows and columns drawn, and what was
     /// clicked. Cells of columns named in `links` that hold a value are
     /// links, and `actions` are in every cell's right-click menu. With
-    /// `notes`, a row under the names says what each column holds.
+    /// `notes`, a row under the names says what each column holds, and with
+    /// `menus`, each name opens a menu.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn show(
         &mut self,
         ui: &mut egui::Ui,
-        id: egui::Id,
+        id: GridId,
         names: &[&str],
         row_count: usize,
         cache: &RowCache,
@@ -195,12 +328,17 @@ impl TableGrid {
         links: &std::collections::BTreeSet<String>,
         actions: &[String],
         notes: Option<&std::collections::BTreeMap<String, String>>,
+        menus: Option<&ColumnMenus>,
     ) -> (TableRange, TableRange, Clicked) {
         let notes_height = notes.map_or(0.0, |_| NOTES_HEIGHT);
         let mut rows = 0..0;
         let mut columns = 0..0;
         let mut clicked = Clicked::default();
-        egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
+        let mut scroll = egui::ScrollArea::horizontal().id_salt(id.table);
+        if let Some(offset) = self.resume(ui, id, names) {
+            scroll = scroll.horizontal_scroll_offset(offset);
+        }
+        let shown = scroll.show(ui, |ui| {
             let left = ui.cursor().left();
             let top = ui.cursor().top();
             columns =
@@ -208,7 +346,7 @@ impl TableGrid {
             // Keep vertical scrolling and the sticky header in egui's table.
             ui.spacing_mut().item_spacing.y = 0.0;
             TableBuilder::new(ui)
-                .id_salt(id)
+                .id_salt(id.table)
                 .striped(true)
                 .column(Column::exact(*self.edges.last().unwrap()).clip(true))
                 .header(TYPE_HEIGHT + HEADER_HEIGHT + notes_height, |mut row| {
@@ -239,12 +377,25 @@ impl TableGrid {
                             if let Some((_, text)) = tint {
                                 title = title.color(text);
                             }
-                            self.draw_tinted_cell(
-                                &mut name_row,
-                                column,
-                                egui::Label::new(title),
-                                tint,
-                            );
+                            if let Some(menus) = menus {
+                                let action = self.menu_cell(
+                                    &mut name_row,
+                                    (column, names[column]),
+                                    title,
+                                    tint,
+                                    menus,
+                                );
+                                if let Some(action) = action {
+                                    clicked.column = Some((column, action));
+                                }
+                            } else {
+                                self.draw_tinted_cell(
+                                    &mut name_row,
+                                    column,
+                                    egui::Label::new(title),
+                                    tint,
+                                );
+                            }
                             if let Some(note) = notes.and_then(|notes| notes.get(names[column])) {
                                 self.draw_note(ui, notes_rect, column, note);
                             }
@@ -321,7 +472,7 @@ impl TableGrid {
                     .expand(ui.style().interaction.resize_grab_radius_side);
                 let response = ui.interact(
                     rect,
-                    id.with(("resize", column)),
+                    id.table.with(("resize", column)),
                     egui::Sense::click_and_drag(),
                 );
                 let stroke = if response.hovered() || response.dragged() {
@@ -360,14 +511,17 @@ impl TableGrid {
                 }
             }
             if let Some((column, width)) = resize {
-                let edge = self.edges[column] + width.max(MIN_WIDTH) + CELL_GAP;
-                let delta = edge - self.edges[column + 1];
-                for position in &mut self.edges[column + 1..] {
-                    *position += delta;
-                }
+                let width = width.max(MIN_WIDTH);
+                self.set_width(column, width);
+                self.widths.insert(names[column].to_owned(), width);
                 ui.ctx().request_repaint();
             }
         });
+        let left = Left {
+            offset: shown.state.offset.x,
+            widths: self.widths.clone(),
+        };
+        ui.data_mut(|data| data.insert_temp(id.view, left));
         (rows, columns, clicked)
     }
 }
@@ -414,10 +568,13 @@ mod tests {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let id = egui::Id::new("test grid");
+                    let id = GridId {
+                        table: egui::Id::new("test grid"),
+                        view: egui::Id::new("test view"),
+                    };
                     let mut horizontal = egui::scroll_area::State::default();
                     horizontal.offset.x = grid.edges[120];
-                    horizontal.store(ctx, ui.make_persistent_id(egui::Id::new(id)));
+                    horizontal.store(ctx, ui.make_persistent_id(egui::Id::new(id.table)));
                     let (rows, columns, _) = grid.show(
                         ui,
                         id,
@@ -428,6 +585,7 @@ mod tests {
                         &Default::default(),
                         &[],
                         None,
+                        None,
                     );
                     assert!(rows.len() < 30 && rows.start == 0, "{rows:?}");
                     assert!(
@@ -437,5 +595,60 @@ mod tests {
                 });
             },
         );
+    }
+
+    #[test]
+    fn the_next_steps_table_keeps_the_widths_and_place_of_the_last() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 390.0));
+        let input = || egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let names: Vec<_> = (0..40).map(|index| format!("c{index}")).collect();
+        let draw = |grid: &mut TableGrid, names: &[&str], table: &str| {
+            let mut columns = 0..0;
+            let _ = ctx.run(input(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let id = GridId {
+                        table: egui::Id::new(table),
+                        view: egui::Id::new("view"),
+                    };
+                    if table == "first" {
+                        let mut left = egui::scroll_area::State::default();
+                        left.offset.x = grid.edges[20] + 30.0;
+                        left.store(ctx, ui.make_persistent_id(egui::Id::new(id.table)));
+                    }
+                    (_, columns, _) = grid.show(
+                        ui,
+                        id,
+                        names,
+                        10,
+                        &RowCache::default(),
+                        &Highlights::default(),
+                        &Default::default(),
+                        &[],
+                        None,
+                        None,
+                    );
+                });
+            });
+            columns
+        };
+        let mut all: Vec<_> = names.iter().map(String::as_str).collect();
+        let mut first = TableGrid::new(&all, vec![FieldKind::Number; all.len()]);
+        first.set_width(3, 200.0);
+        first.widths.insert("c3".into(), 200.0);
+        let place = draw(&mut first, &all, "first");
+        assert_eq!(place.start, 20);
+
+        // The next step hides the first column: the others keep their widths.
+        all.remove(0);
+        let mut next = TableGrid::new(&all, vec![FieldKind::Number; all.len()]);
+        let columns = draw(&mut next, &all, "next");
+        assert_eq!(next.edges[3] - next.edges[2], 200.0 + CELL_GAP);
+        assert_eq!(columns.start, 20);
+        // It is placed once only, then scrolls on its own.
+        assert_eq!(draw(&mut next, &all, "next"), columns);
     }
 }
