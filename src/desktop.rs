@@ -139,6 +139,8 @@ const SIDEBAR_MIN_WIDTH: f32 = 42.0;
 const SIDEBAR_BUTTON_WIDTH: f32 = 19.0;
 const COLLAPSED_SIDEBAR_PADDING: i8 = 2;
 const COLLAPSED_SIDEBAR_WIDTH: f32 = SIDEBAR_BUTTON_WIDTH + 2.0 * COLLAPSED_SIDEBAR_PADDING as f32;
+/// The view every dataset has: its records as imported.
+const MAIN_VIEW: u64 = 0;
 const CENTRAL_MARGIN: i8 = 12;
 const CENTRAL_MIN_WIDTH: f32 = 2.0 * CENTRAL_MARGIN as f32 + 8.0;
 
@@ -1251,6 +1253,32 @@ impl Desktop {
         self.loading_table_categories = false;
     }
 
+    /// Show a dataset just made, at a view to work in, with Sources beside it.
+    fn start_new_dataset(&mut self, workspace: PathBuf, revision: Revision) {
+        self.open.view_displays.clear();
+        self.open.plot_controls.clear();
+        self.open.plot_display = plot_display::PlotDisplay::default();
+        self.open.hidden_views.clear();
+        let doc = Document::new(workspace, revision.id.clone());
+        self.start_document(doc, revision);
+        self.open_first_view();
+    }
+
+    /// Open a Full View of the readings in place of the Main view, which has
+    /// no controls and is under New view.
+    fn open_first_view(&mut self) {
+        let Some(doc) = &mut self.open.document else {
+            return;
+        };
+        match doc.add_table(crate::table_view::TableLayout::Full) {
+            Ok(_) => {
+                self.open.hidden_views.insert(MAIN_VIEW);
+                self.activate_view();
+            }
+            Err(error) => self.show_error(error),
+        }
+    }
+
     fn start_document(&mut self, doc: Document, revision: Revision) {
         if self
             .open
@@ -1597,12 +1625,8 @@ impl Desktop {
                 } else if !scan.sources.is_empty() {
                     self.open.saved_form = None;
                     self.open.made_from = std::mem::take(&mut self.making_from);
-                    let doc = Document::new(workspace, scan.id.clone());
-                    self.open.view_displays.clear();
-                    self.open.plot_controls.clear();
-                    self.open.plot_display = plot_display::PlotDisplay::default();
-                    self.open.hidden_views.clear();
-                    self.start_document(doc, scan);
+                    self.start_new_dataset(workspace, scan);
+                    return;
                 } else if self.open.document.is_some() {
                     self.open.latest_scan = Some((workspace, Arc::new(scan)));
                     self.status =
@@ -1641,7 +1665,11 @@ impl Desktop {
                     self.status =
                         "Opened the demo dataset. Load view lists its saved views.".into();
                     if let Some(view) = self.demo_view.take() {
+                        self.open.hidden_views.insert(MAIN_VIEW);
                         self.show_demo_view(&view);
+                    } else {
+                        self.open_first_view();
+                        self.note_saved_form();
                     }
                 }
             }

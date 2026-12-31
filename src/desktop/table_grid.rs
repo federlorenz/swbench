@@ -128,7 +128,9 @@ impl TableGrid {
                 "timestamp" | "timestamp_utc" | crate::table_view::WINDOW_START => 180.0,
                 "source" | "Source" => 240.0,
                 "length" => 138.0,
-                IDENTIFIER => 290.0,
+                // A long code, of which the start tells sources apart: the rest
+                // shows on hover, or with the column made wider.
+                IDENTIFIER => 100.0,
                 _ => 115.0,
             };
             edges.push(edges.last().unwrap() + width + CELL_GAP);

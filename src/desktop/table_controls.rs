@@ -1203,6 +1203,7 @@ impl Desktop {
                     Table(TableLayout),
                     Sources,
                     Info,
+                    Main,
                     Pane(ViewPane),
                 }
                 for (label, entry) in [
@@ -1210,6 +1211,7 @@ impl Desktop {
                     ("Simplified View", NewView::Table(TableLayout::Simplified)),
                     ("Sources View", NewView::Sources),
                     ("Info View", NewView::Info),
+                    ("Main View", NewView::Main),
                     ("Coverages View", NewView::Pane(ViewPane::Coverage)),
                     ("Combined figure…", NewView::Pane(ViewPane::Combined)),
                 ] {
@@ -1219,10 +1221,15 @@ impl Desktop {
                         self.open.document.is_some()
                     };
                     let button = ui.add_enabled(enabled, egui::Button::new(label));
-                    let button = if entry == NewView::Info {
-                        button.on_hover_text("The dataset’s info text, to read and change")
-                    } else {
-                        button
+                    let button = match entry {
+                        NewView::Info => {
+                            button.on_hover_text("The dataset’s info text, to read and change")
+                        }
+                        NewView::Main => button.on_hover_text(
+                            "The records as imported, with the file each came from, to look \
+                             through",
+                        ),
+                        _ => button,
                     };
                     if button.clicked() {
                         let result = match entry {
@@ -1232,6 +1239,13 @@ impl Desktop {
                             }
                             NewView::Info => {
                                 self.open_info();
+                                return true;
+                            }
+                            NewView::Main => {
+                                self.open.hidden_views.remove(&super::MAIN_VIEW);
+                                let doc = self.open.document.as_mut().unwrap();
+                                doc.select_view(super::MAIN_VIEW);
+                                activate = true;
                                 return true;
                             }
                             NewView::Sources => {

@@ -427,14 +427,8 @@ impl Desktop {
         if self.open.repaired_revision.is_some() && !revision.sources.is_empty() {
             ui.label("Open the repaired revision as a new dataset. Save your current dataset before switching.");
             if ui.button("Open repaired revision").clicked() {
-                let doc = Document::new(cache.clone(), revision.id.clone());
                 self.open.repaired_revision = None;
-                self.open.view_displays.clear();
-                self.open.plot_controls.clear();
-                self.open.plot_display = plot_display::PlotDisplay::default();
-                self.open.hidden_views.clear();
-                self.start_document(doc, (*revision).clone());
-                self.open.tab = Tab::Sources;
+                self.start_new_dataset(cache.clone(), (*revision).clone());
                 return;
             }
         }

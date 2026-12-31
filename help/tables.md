@@ -3,7 +3,10 @@
 A **view** shows the readings of every source as one table, a row per reading, with each source's metadata beside its readings.
 
 - **New → Full View** starts with every measurement and metadata column, named by schema, such as `particle-monitor_PM2.5`.
+- A new dataset opens on a Full View, **Full Table 1**.
 - **New → Simplified View** starts with the identifier, time, elapsed time and the main measurements of each schema.
+
+The **identifier** column holds each source's code. It starts narrow, since the first characters are enough to tell sources apart; rest the mouse on one to read it whole, or drag the column wider.
 
 Large tables stay fast: only the rows on screen are read, and the view is prepared in the background, with **Activity** showing progress.
 
