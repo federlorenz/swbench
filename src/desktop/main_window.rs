@@ -585,7 +585,10 @@ impl Desktop {
                             _ => self.open.view_name.as_str(),
                         }
                         .to_owned();
-                        if !title.is_empty() {
+                        if self.open.tab == Tab::Table {
+                            self.view_bar(ui, &title);
+                            ui.separator();
+                        } else if !title.is_empty() {
                             ui.heading(title);
                             ui.separator();
                         }

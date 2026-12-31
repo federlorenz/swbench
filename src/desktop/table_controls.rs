@@ -33,6 +33,7 @@ mod join_form;
 mod link_form;
 mod match_form;
 mod shared_form;
+mod view_bar;
 pub(super) use column_edits::column_reference;
 use column_edits::TableContext;
 pub(super) use shared_form::SharedForm;
@@ -94,7 +95,7 @@ pub(super) enum ViewDialog {
     Delete { selected: Option<String> },
 }
 
-#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Section {
     Columns,
     AddColumn,
@@ -503,6 +504,7 @@ impl Controls {
 // A message made at most once a frame and handled at once: its size does not
 // matter, and boxing each step would only add noise at every sidebar control.
 #[allow(clippy::large_enum_variant)]
+#[derive(Debug, PartialEq)]
 pub(super) enum Action {
     Edit(TableEdit),
     Undo,
@@ -1092,9 +1094,6 @@ impl Desktop {
             .and_then(|view| self.redo_block(view));
         let idle = self.job.is_none();
         let mut action = None;
-        let selectable = self.selectable_display_view();
-        let display = self.table_display();
-        let mut cycle = false;
         let mut figure_action = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -1157,18 +1156,6 @@ impl Desktop {
             } else {
                 action = history_buttons(ui, idle, history, &blocked);
             }
-            if selectable.is_some() {
-                cycle = toolbar_icon(
-                    ui,
-                    idle || self.preparing_table,
-                    egui::include_image!("../../assets/toolbar/display.png"),
-                    &format!(
-                        "Display: {} · Switch to {}",
-                        display.label(),
-                        display.next().label()
-                    ),
-                );
-            }
         });
         ui.separator();
         if let (Some(view), Some(action)) = (active, action) {
@@ -1180,9 +1167,6 @@ impl Desktop {
             if let Err(error) = self.apply_figure_action(view, action) {
                 self.show_error(error);
             }
-        }
-        if let Some(view) = selectable.filter(|_| cycle) {
-            self.cycle_view_display(view);
         }
     }
 

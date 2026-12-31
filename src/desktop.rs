@@ -656,14 +656,6 @@ impl ViewDisplay {
             Self::Plot | Self::Nothing => Self::Table,
         }
     }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Nothing => "Nothing",
-            Self::Table => "Table",
-            Self::Plot => "Plot",
-        }
-    }
 }
 
 /// What a view tab was asked to do.
