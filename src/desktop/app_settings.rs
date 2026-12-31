@@ -1,5 +1,6 @@
 //! Settings that belong to the app rather than to a dataset, kept in a small
 //! TOML file in the user's configuration folder.
+use super::recent::{Recent, WindowSettings};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -29,6 +30,12 @@ pub(super) struct AppSettings {
     /// The sidebars' widths, and whether each is open.
     #[serde(skip_serializing_if = "SidebarSettings::is_default")]
     pub sidebars: SidebarSettings,
+    /// The window's size, and whether it is maximized.
+    #[serde(skip_serializing_if = "WindowSettings::is_default")]
+    pub window: WindowSettings,
+    /// The datasets and projects opened lately, the latest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<Recent>,
 }
 
 /// The left and right sidebars as last left: open or collapsed, and how

@@ -59,6 +59,11 @@ impl Desktop {
             );
             clicked
         };
+        if self.has_recent() {
+            ui.strong("Recent");
+            self.recent_rows(ui, ctx, width);
+            ui.add_space(12.0);
+        }
         ui.strong("New dataset");
         for (index, way) in self.new_datasets().into_iter().enumerate() {
             if button(ui, way.title, way.about) {
@@ -153,6 +158,9 @@ impl Desktop {
                             if ui.add_enabled(enabled, button).clicked() {
                                 self.dataset_dialog = Some(dialog);
                                 ui.close_menu();
+                            }
+                            if dialog == DatasetDialog::OpenDataset {
+                                self.recent_menu(ui, ctx, RecentKind::Dataset);
                             }
                         }
                         ui.separator();
@@ -541,18 +549,27 @@ impl Desktop {
                                     Tab::Sources | Tab::ScanReport | Tab::Help | Tab::Extension(_)
                                 ))
                         {
-                            let top = (ui.available_height() * 0.25).min(120.0);
-                            ui.add_space(top);
-                            ui.vertical_centered(|ui| {
-                                ui.heading(crate::app().name);
-                                ui.weak(if self.open.document.is_some() {
-                                    "Use the New icon in the left sidebar to open a view."
-                                } else {
-                                    self.words.welcome
+                            let first = self.open.document.is_none() && self.open.tab == Tab::Empty;
+                            // A list of recent ones takes the room above.
+                            let most = if first && self.has_recent() {
+                                30.0
+                            } else {
+                                120.0
+                            };
+                            let top = (ui.available_height() * 0.25).min(most);
+                            egui::ScrollArea::vertical().show(ui, |ui| {
+                                ui.add_space(top);
+                                ui.vertical_centered(|ui| {
+                                    ui.heading(crate::app().name);
+                                    ui.weak(if self.open.document.is_some() {
+                                        "Use the New icon in the left sidebar to open a view."
+                                    } else {
+                                        self.words.welcome
+                                    });
+                                    if first {
+                                        self.welcome(ui, ctx);
+                                    }
                                 });
-                                if self.open.document.is_none() && self.open.tab == Tab::Empty {
-                                    self.welcome(ui, ctx);
-                                }
                             });
                             return;
                         }
