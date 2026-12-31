@@ -20,7 +20,7 @@ Press **Apply aggregation**. The result is a table like any other: the steps aft
 
 [[demo: Help: Hourly means]]
 
-The demo view above groups by site in 1-hour bins of **Datetime**, takes the mean and confidence interval of PM2.5, and plots the means over **Window start** with the interval as a band (**Components → Band**). The paired example on **Plot types** starts from the same aggregation, and its heatmap from one by the calendar part **hour of day**.
+The demo view above groups by site in 1-hour bins of **Datetime**, takes the mean and confidence interval of PM2.5, and plots the means over **Window start** with the interval as a band (**Plot options → Band**). The paired example on **Plot types** starts from the same aggregation, and its heatmap from one by the calendar part **hour of day**.
 
 ## The statistics
 

@@ -1758,7 +1758,7 @@ impl Nonpositive {
         ensure!(
             any_shown || self.blank == 0,
             "A geometric mean takes only readings above zero, and there are others \
-             everywhere ({} at or below zero). Tick the box to leave them out, under Components",
+             everywhere ({} at or below zero). Tick the box to leave them out, under Plot options",
             self.readings
         );
         Ok(())
@@ -2861,7 +2861,7 @@ fn draw_plot<DB: DrawingBackend>(
     let references = &references.with_no_effect(plot_type, components.no_effect);
     anyhow::ensure!(
         !(value_log && plot_type == PlotType::Estimates && components.no_effect == NoEffect::Zero),
-        "A log axis has no zero. Set the no-effect line to 1 or none under Components, or \
+        "A log axis has no zero. Set the no-effect line to 1 or none under Plot options, or \
          untick the log scale under Axes."
     );
     // Lines at values turn with horizontal bars: they run up the plot.

@@ -1048,7 +1048,7 @@ mod tests {
         }
         // A view whose columns are its layout's does not list them.
         assert!(!text.contains(&format!(
-            "\"{}\" (full layout; steps: Set plot type and axes; Set plot components)\n  Columns",
+            "\"{}\" (full layout; steps: Set plot type and axes; Set plot options)\n  Columns",
             crate::demo::BAR_VIEW
         )));
         let views = dataset_views(&doc);

@@ -1,6 +1,6 @@
 # Plot types
 
-Choose the type under **General**. Each type asks for its own columns there, and has its own options under **Components**. Each example below is a saved view in the demo: open it to see its steps under **History** and change them.
+Choose the type under **General**. Each type asks for its own columns there, and has its own options under **Plot options**. Each example below is a saved view in the demo: open it to see its steps under **History** and change them.
 
 - **Line**: readings or means over time.
 - **Scatter**: one measurement against another, such as a sensor against a reference, with fitted lines and agreement statistics.
@@ -22,7 +22,7 @@ Readings over time, or over a number such as elapsed hours or the hour of day. *
 
 [[demo: Help: PM2.5 by site]]
 
-- After an aggregation, **Components → Band** shades a spread around each line of means: ± standard deviation, ± standard error or the confidence interval, from the columns the aggregation adds (`_std`, `_se`, `_ci95_low` and `_ci95_high`), or the interquartile range around medians (`_q1`, `_q3`).
+- After an aggregation, **Plot options → Band** shades a spread around each line of means: ± standard deviation, ± standard error or the confidence interval, from the columns the aggregation adds (`_std`, `_se`, `_ci95_low` and `_ci95_high`), or the interquartile range around medians (`_q1`, `_q3`).
 - Lines break at gaps in the logging, and readings with no neighbour show as dots (see **Plots**).
 - Over a datetime X, the axis labels dates concisely, as Matplotlib does, with the shared date under the right end.
 
@@ -69,7 +69,7 @@ To give each value of a text column a colour, group by it instead.
 
 ### Too many points to tell apart
 
-**Components → Marks → Density** draws a grid instead of the points: each cell's colour is how many points fall in it, of every group in the panel.
+**Plot options → Marks → Density** draws a grid instead of the points: each cell's colour is how many points fall in it, of every group in the panel.
 
 - **Cells across and up** sets how fine the grid is: 50 at first, from 5 to 200. It spans all the points, and every panel has the same cells, so their counts compare. With typed axis limits that show only part of the points, use more cells.
 - **Log colour scale** tells sparse cells apart where a few cells hold most of the points, as with readings that are mostly low.
@@ -111,8 +111,8 @@ A bar plot can also count rows, such as the households that use each fuel. Under
 
 - **Count each … once** counts households, or whatever the column names, rather than rows, so a household visited three times counts once.
 - **Several answers in** names a column whose cells can hold more than one answer, such as `firewood lpg`, which then counts under both. Answers are separated by spaces in ODK's own values, and by semicolons in its labels.
-- **Components → Show** gives the count, or the share of each category, of each group, or of everything. For the share of each arm's households that use each fuel, put the fuels along X, group by arm, and choose **Share of each group**.
-- Rows without an answer are left out, and **Components** says how many. **Show blanks as “No answer”** counts them instead.
+- **Plot options → Show** gives the count, or the share of each category, of each group, or of everything. For the share of each arm's households that use each fuel, put the fuels along X, group by arm, and choose **Share of each group**.
+- Rows without an answer are left out, and **Plot options** says how many. **Show blanks as “No answer”** counts them instead.
 - **Stack groups** stacks bars that share a whole. Others stand side by side, and a note says why.
 - **95% intervals** on shares are Wilson's. They take what is counted as independent, so count households rather than visits.
 
@@ -121,8 +121,8 @@ A bar plot can also count rows, such as the households that use each fuel. Under
 For box and bar plots:
 
 - **General → One value per** makes each household, or whatever the column names, count once: the plot takes the mean of its readings in each category and group first. Without it, a thousand readings from eight households give an error bar for a thousand. Histograms have it too.
-- **Components → Show points** draws each value over its box or bar, spread sideways where many are alike.
-- **Components → Write group sizes** writes how many values there are, as `n = 24`, under each category, with one number for each group in the legend's order.
+- **Plot options → Show points** draws each value over its box or bar, spread sideways where many are alike.
+- **Plot options → Write group sizes** writes how many values there are, as `n = 24`, under each category, with one number for each group in the legend's order.
 
 ## Categories
 
@@ -137,7 +137,7 @@ Once the plot is shown, **Categories shown** under the **Apply plot settings** b
 - Untick a category to leave it out of the plot; **Show all** brings them back.
 - **⬆** and **⬇** move a category along the axis; **Reset order** sorts them again.
 - Press **Apply categories**. The choice is saved with the view, and applies to box, bar and estimates plots alike.
-- Bars sorted by value under **Components → Order** keep that order; the order chosen here applies with **Category order**.
+- Bars sorted by value under **Plot options → Order** keep that order; the order chosen here applies with **Category order**.
 
 ## Histogram
 
@@ -227,7 +227,7 @@ With **Panel mode**, each panel shows only the rows it has, such as the househol
 - Where they do not, it shows **More than one state** in dark grey, and **General** says for how long. Add a column to **Rows**, such as the stove, to tell them apart.
 - Where some were silent, the block is thin.
 
-Under **Components**:
+Under **Plot options**:
 
 - **One row for each day** draws each day over the hours from 0 to 24, to show whether something happens at the same time every day. It is best for one household at a time.
 - **Order of rows** sorts them by name or by first reading.

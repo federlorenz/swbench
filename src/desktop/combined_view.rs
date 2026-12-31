@@ -61,8 +61,8 @@ impl FigureSection {
         [
             (Self::Options, "Options", Purple),
             (Self::Legend, "Legend", Green),
-            (Self::Visual, "Visual", Purple),
-            (Self::Canvas, "Canvas", Purple),
+            (Self::Visual, "Size and dates", Purple),
+            (Self::Canvas, "Gridlines", Purple),
             (Self::Style, "Style", Purple),
             (Self::Export, "Export", Amber),
         ]
@@ -1369,7 +1369,7 @@ impl Desktop {
                         .add_enabled(
                             idle && valid.is_ok()
                                 && controls.draft.visual != controls.applied.visual,
-                            egui::Button::new("Apply visual settings"),
+                            egui::Button::new("Apply size and dates"),
                         )
                         .clicked()
                     {
@@ -1386,7 +1386,7 @@ impl Desktop {
                     if ui
                         .add_enabled(
                             idle && *canvas != controls.applied.canvas,
-                            egui::Button::new("Apply canvas settings"),
+                            egui::Button::new("Apply gridlines"),
                         )
                         .clicked()
                     {

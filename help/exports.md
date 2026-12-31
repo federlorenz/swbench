@@ -26,11 +26,11 @@ To analyse further in R or Python, export the aggregated view rather than every 
 
 ## Exporting plots and figures
 
-- **Export** in a plot's right sidebar saves it as applied: **PNG…** at the DPI set under **Visual** (recorded in the file), **SVG…** at the canvas size, for editing in a drawing program, or **PDF…** at the canvas size, for a journal or a report. Text in an SVG is set in the chosen font, which the viewer needs installed; a PDF holds its fonts, so it looks the same on any computer, and its text can be selected.
+- **Export** in a plot's right sidebar saves it as applied: **PNG…** at the DPI set under **Size and export** (recorded in the file), **SVG…** at the canvas size, for editing in a drawing program, or **PDF…** at the canvas size, for a journal or a report. Text in an SVG is set in the chosen font, which the viewer needs installed; a PDF holds its fonts, so it looks the same on any computer, and its text can be selected.
 - A combined figure exports the same way from its own **Export** section, once it has finished drawing.
 - A map's background image and credit go into every format: in an SVG or PDF, the image is embedded once as a picture beneath the drawing.
 - Saved views can also be drawn without opening the app: `swbench render dataset.swb "View name" figure.png` draws one, and `swbench render-all dataset.swb figures` draws every saved plot and figure into a folder. They come out exactly as **Export** draws them, with each group in the colours it had when the view was saved, so a script can redraw a paper's figures after the data changes.
-- **For a journal**, set **Visual → Size in** to **mm** and type the figure's width: many ask for about 90 mm for one column and 180 mm for two. Then export a PDF, or a PNG at the DPI the journal asks for, up to 600. A text size of 9 pixels is close to 7 points.
+- **For a journal**, set **Size and export → Size in** to **mm** and type the figure's width: many ask for about 90 mm for one column and 180 mm for two. Then export a PDF, or a PNG at the DPI the journal asks for, up to 600. A text size of 9 pixels is close to 7 points.
 - The canvas and text sizes are in pixels at 96 DPI, so a higher DPI gives a larger PNG with the same proportions. A PNG can be at most 8192 pixels a side, so at 600 DPI the canvas can be up to about 1300 pixels (346 mm) wide.
 - A scatter of very many points makes a large PDF, about 3 MB for 20,000 see-through points. A PNG is smaller past that, or show the points as density (see **Plot types**), whose PDF stays small.
 

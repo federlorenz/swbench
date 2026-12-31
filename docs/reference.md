@@ -204,9 +204,10 @@ demo's views or how plots are drawn, draw them again with
    `%APPDATA%\SWBench` on Windows, or the file named by
    `SWBENCH_SETTINGS`). While the plot is shown, the right sidebar has the
    **General** and **Grouping** (What is plotted), **Axes**, **Reference
-   lines**, **Notes** and **Legend** (Axes and legend), and **Visual**, **Canvas**,
-   **Components**, **Panel** and **Style** (Look) sections; the table has
-   that room to itself. Use **General** to choose a plot type and
+   lines**, **Notes** and **Legend** (Axes and legend), and **Size and
+   export**, **Gridlines**, **Plot options**, **Panels** and **Style** (Look)
+   sections. Only an open section is coloured, and **General** in red while the
+   plot lacks a column it needs. A table shown has the sidebar's room. Use **General** to choose a plot type and
    axes from the active view's columns. Use **Grouping** to select any of
    those columns. Use **Apply** in each plot section to commit its settings.
    **History**, **Undo** and **Redo** are the view's, table and plot steps
@@ -236,7 +237,7 @@ demo's views or how plots are drawn, draw them again with
    expected interval, plus a quarter, away, as a missing value breaks a
    Matplotlib line. A value with no neighbour on either side has no line
    to draw, so it is marked with a dot; tick **Hide isolated values** under
-   **Components** to leave such values out, as Matplotlib's plain line
+   **Plot options** to leave such values out, as Matplotlib's plain line
    style does. The axis range still includes them. Each grouping combination and
    axis pairing uses one colour and legend entry. A group keeps its colour
    within the view when filters remove other groups, and each plot type and
@@ -249,11 +250,11 @@ demo's views or how plots are drawn, draw them again with
    each month over two months), and label them as its `ConciseDateFormatter`
    does: only what changes, naming the next larger unit where it rolls over
    (`Mar-02` at midnight, `Apr` on the 1st), with the shared date under the
-   right end of the axis. Clear **Show shared date** under **Visual** to
+   right end of the axis. Clear **Show shared date** under **Size and export** to
    leave that out; the ticks and labels stay the same. Where Matplotlib's
    labels would overlap, the plot
    uses fewer ticks, as lowering the locator's `maxticks` and then `minticks`
-   would. Clear **Concise date labels** under **Visual** to label each tick
+   would. Clear **Concise date labels** under **Size and export** to label each tick
    with the full date, and the time when ticks are finer than days, with no
    shared date; longer labels mean fewer ticks fit. Minor gridlines divide
    each step.
@@ -262,7 +263,7 @@ demo's views or how plots are drawn, draw them again with
    result. Filters and aggregation recalculate
    the plot using the applied settings. Sections with unavailable columns
    highlight the affected settings.
-   **Components → Band** shades ± standard deviation, ± standard error, or the
+   **Plot options → Band** shades ± standard deviation, ± standard error, or the
    confidence interval around each line of an aggregated `_mean` column, from
    the `_std`, `_se`, or `_ci95_low` and `_ci95_high` columns the aggregation
    adds next to it, or the **Interquartile range** (first to third quartile)
@@ -274,10 +275,10 @@ demo's views or how plots are drawn, draw them again with
    `_geoci95_high`. The spread and
    interval describe the mean, so a median line never takes them. Bands widen the Y range, stop where the line breaks, and are cut
    at typed axis limits. A line without the band's columns has none, and
-   **Components** says which statistic to add to the aggregation. Choosing a
+   **Plot options** says which statistic to add to the aggregation. Choosing a
    band redraws without reading the table again.
    The other plot types follow Matplotlib's defaults, with settings under
-   **Components**, which redraw without reading the table again:
+   **Plot options**, which redraw without reading the table again:
    - **Scatter** pairs numeric X and Y columns, one marker per reading.
      **Style → All series** or **Each series** sets the markers' shape, size
      and opacity. Translucent markers darken
@@ -343,7 +344,7 @@ demo's views or how plots are drawn, draw them again with
    - **Box** draws a box for each category of the text X columns (or one
      per Y column without any): the quartiles, the median, and whiskers to
      the furthest reading within 1.5 times the interquartile range.
-     Components show or hide the readings beyond the whiskers, and the means.
+     **Plot options** show or hide the readings beyond the whiskers, and the means.
      **Violins** draws each box as a violin: a Gaussian kernel density
      estimate of its readings, with Silverman's bandwidth
      (0.9 · min(sd, IQR / 1.34) · n^(−1/5)), from the lowest reading to the
@@ -368,7 +369,7 @@ demo's views or how plots are drawn, draw them again with
      or a 95% confidence interval from Student's t, as Aggregate's `ci`. On
      geometric means they are those of the logarithms turned back, so they
      reach further above than below. No geometric mean is shown where a
-     reading is at or below zero, and **Components** says how many are missing
+     reading is at or below zero, and **Plot options** says how many are missing
      for it, unless **Leave out readings at or below zero** is ticked; this
      holds for every plot that shows one.
      Groups share a category only with the groups that have a value there, so a household
@@ -392,7 +393,7 @@ demo's views or how plots are drawn, draw them again with
    - **How many rows** (bar plots, under **General**) counts table rows
      rather than showing a column's values, such as how many households use
      each fuel. It needs no Y column, and the categories and groups can be
-     of any type. Under **Components**, **Show** gives the count, or the
+     of any type. Under **Plot options**, **Show** gives the count, or the
      share in percent of the category, of the group, or of everything in the
      panel. For the share of each arm's households using each fuel, put the
      fuels along X, group by arm, and show the share of each group.
@@ -406,7 +407,7 @@ demo's views or how plots are drawn, draw them again with
        values, semicolons for its labels. The shares are of the rows or
        households that answered, so they can add up to more than 100%.
      - Rows blank in a category or grouping column are left out of the counts
-       and of the totals, and **Components** says how many. **Show blanks as
+       and of the totals, and **Plot options** says how many. **Show blanks as
        “No answer”** gives them a bar, after the others, and counts them in
        the totals.
      - **Stack groups** stacks counts, shares of a category and shares of
@@ -485,7 +486,7 @@ demo's views or how plots are drawn, draw them again with
      blank are left out. The first step is
      always a mean; for another statistic, such as each household's 95th
      percentile, use **Aggregate** first and plot its column.
-   - **Show points** (box and bar plots, under **Components**) draws each
+   - **Show points** (box and bar plots, under **Plot options**) draws each
      value over its box or bar. Points spread sideways by how many values lie
      near them (the shape **Violins** draws, following a van der Corput
      sequence), so they stay apart and land in the same places in every
@@ -521,7 +522,7 @@ demo's views or how plots are drawn, draw them again with
      **Conditions (X axis)** and **Pairs (one line each)** each take a
      text, number or datetime column, and **Y axis** a numeric one. Each
      line runs through a statistic of the pair's readings at each condition
-     (**Statistic of each pair** under **Components**: mean by default, or
+     (**Statistic of each pair** under **Plot options**: mean by default, or
      any other a bar can show), breaking where a pair lacks a
      condition. **Summary line** draws a bold line through the mean
      (default), median or geometric mean of the pairs at each condition, or
@@ -537,7 +538,7 @@ demo's views or how plots are drawn, draw them again with
    - **Events** draws the readings around events, such as cooking starting,
      over the minutes from each event's start. **Time (X axis)** takes a
      datetime column and **Y axis** numeric ones; **Marker column** is
-     optional. Under **Components**, **Events from** finds them in one of
+     optional. Under **Plot options**, **Events from** finds them in one of
      two ways. **Rise above a level**: an event starts at a reading above
      **Level** that follows one at or below it, when no reading was above
      it for the **Quiet gap** (60 minutes by default) before; the gap must
@@ -753,7 +754,7 @@ demo's views or how plots are drawn, draw them again with
    - Overlaid plots in a combined figure share a scale on each axis, so
      plots with a log scale and plots without one on the same axis cannot
      be overlaid.
-   To split a plot into panels, apply grouping, open **Panel**, enable
+   To split a plot into panels, apply grouping, open **Panels**, enable
    **Panel mode**, and select one or more applied grouping variables. Each
    observed combination gets a titled panel, with the remaining groups drawn as separate
    series. Colours and legend entries follow only the remaining groups, so a
@@ -761,8 +762,8 @@ demo's views or how plots are drawn, draw them again with
    Panels share axis ranges by default. Clear **Share X range** or **Share Y
    range** under **Axes** to fit each panel to its own readings; typed limits
    apply to every panel. An outside legend lists every remaining group,
-   while an inside legend lists those in its own panel. Use **Apply panel
-   settings** to redraw the plot.
+   while an inside legend lists those in its own panel. Use **Apply
+   panels** to redraw the plot.
    **Design panels…** (once the panel variables are applied, with at least
    two panels on screen) sets the grid: **Columns** is **Automatic** (the
    columns that fit the canvas best) or **Fixed** at a number, and the cards
@@ -838,7 +839,7 @@ demo's views or how plots are drawn, draw them again with
    same name again, to pick up its changes; apply to keep them.
    A figure has its own sections, each with its own Apply and a step in
    **History**: **Plots and layout** and **History** in the left sidebar,
-   and the look (**Options**, **Legend**, **Visual**, **Canvas**, **Style**
+   and the look (**Options**, **Legend**, **Size and dates**, **Gridlines**, **Style**
    and **Export**) in the right one, each side keeping its own open section:
    - **Plots and layout**: **Columns** (**Automatic**, the columns whose
      cells come closest to Matplotlib's 4:3, or **Fixed**), and the plots in
@@ -868,7 +869,7 @@ demo's views or how plots are drawn, draw them again with
      colour in every plot), or, in a grid, **A legend for each plot** with
      each plot's own legend settings. An overlay always has one legend for
      the figure. Heatmaps keep their colour bars.
-   - **Visual** and **Canvas**: the figure's size, DPI, text sizes and
+   - **Size and dates** and **Gridlines**: the figure's size, DPI, text sizes and
      gridlines, used by every plot. Each plot keeps its own axes, components
      and reference lines.
    - **Style**: the figure's own look, and settings laid over every plot's
@@ -881,8 +882,8 @@ demo's views or how plots are drawn, draw them again with
      series in every plot. Axis title text stays each plot's. A plot's own
      background and title are not drawn in the figure: the figure's
      background shows behind every plot, and each plot is labelled by its
-     part label. The figure's background moved here from **Canvas**, and
-     its font from **Visual**; a figure saved with them there opens with
+     part label. The figure's background moved here from **Gridlines**, and
+     its font from **Size and dates**; a figure saved with them there opens with
      them as the automatic values.
    - **Export**: PNG, SVG or PDF of the figure as applied, from its finished
      drawing of the open data: while an applied change or changed data is
@@ -936,7 +937,7 @@ demo's views or how plots are drawn, draw them again with
    many were taken from the shared plots instead since the app started.
    Plotters draws the legend as part of the figure. The **Legend** section
    controls its position, placement inside or outside the axes, and columns.
-   Use **Visual** to set the canvas width and height and the PNG export DPI,
+   Use **Size and export** to set the canvas width and height and the PNG export DPI,
    from 72 to 600, within 8192 pixels a side (the font, text sizes and
    colours are set under **Style**). **Size in** gives the size in pixels,
    mm or inches: a journal's 90 mm column is 340 pixels, to which the size is
@@ -963,9 +964,9 @@ demo's views or how plots are drawn, draw them again with
    small. **Save a record**, on by default, writes a text file
    beside every export saying how it was made: see
    [Export records](#export-records).
-   Use **Canvas** to toggle major or minor gridlines (their colours are set
+   Use **Gridlines** to toggle major or minor gridlines (their colours are set
    under **Style**). The default is a white background with major gridlines.
-   Click **Apply visual settings** to redraw the plot
+   Click **Apply size and dates** to redraw the plot
    with the current series. Clear **Resize preview** to show the canvas at
    its full size and scroll when it is larger than the pane. Save the
    view to keep these settings. Helvetica and Arial are available when the
@@ -1051,7 +1052,7 @@ demo's views or how plots are drawn, draw them again with
      - **Box parts**: the whiskers and their caps, and the median, as
        lines; outliers and means as markers with an edge, fill, shape and
        size (a transparent fill leaves a marker hollow). Outliers and means
-       show when ticked under **Components**.
+       show when ticked under **Plot options**.
      - **Fit and agreement lines** (scatter): the fit line, the smooth
        trend, the Y = X line (no difference in an agreement plot), the mean
        difference and the limits of agreement, and the fit summary's text.
@@ -1068,7 +1069,7 @@ demo's views or how plots are drawn, draw them again with
        given one. Each line keeps its own colour and dash, set with its
        value under **References**.
    The marker size and opacity, the band opacity and the heatmap colour map
-   moved here from **Components**; a view saved with them there opens with
+   moved here from **Plot options**; a view saved with them there opens with
    them as the automatic values. The legend's text, left automatic, reads
    on the legend's fill: dark on a light fill, light on a dark one.
    A changed component is marked “changed” in the list, with **Reset** beside

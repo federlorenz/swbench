@@ -26,10 +26,10 @@ Lists of columns, here and in the table's sections, start with a search field: t
 - **Reference lines**: lines at fixed values, such as a guideline of 15 µg/m³: horizontal at a Y value, vertical at an X value (a date and time on a time axis), or a shaded range when **To** is filled in. Each has a colour, dash and optional label.
 - **Notes**: text on the plot, with an arrow if you want one. See **Notes** below.
 - **Legend**: its position, inside or outside the plot, and columns.
-- **Visual**: the canvas width and height, the PNG export DPI, and date labelling on time axes.
-- **Canvas**: major and minor gridlines.
-- **Components**: what the plot type draws beyond its basic marks: bands around lines, fitted lines and agreement statistics, histogram bins and views, error bars, box outliers and violins, event windows, and a map's marks, overlays and background.
-- **Panel**: split the plot into panels. See **Panels and combined figures**.
+- **Size and export**: the canvas width and height, the PNG export DPI, and date labelling on time axes.
+- **Gridlines**: major and minor gridlines.
+- **Plot options**: what the plot type draws beyond its basic marks: bands around lines, fitted lines and agreement statistics, histogram bins and views, error bars, box outliers and violins, event windows, and a map's marks, overlays and background.
+- **Panels**: split the plot into panels. See **Panels and combined figures**.
 - **Style**: how every part looks: fonts, sizes and colours of text, axis titles and tick labels, number and date formats, the palette, each series' colour, line, marker and legend name, and the parts of each plot type.
 
 The view's steps, table and plot alike, are in **History** in the left sidebar.
@@ -62,7 +62,7 @@ Type a **From** and a **To** under **Axes** to fix an axis's range; leave either
 
 ## Lines and gaps
 
-A line plot joins each group's readings in time order. It breaks where a reading is missing, or where the next reading comes later than expected: more than the column's usual interval (the commonest spacing between its readings in each source), plus a quarter. A reading with no neighbour within that is drawn as a dot, so gaps in the logging show. **Components → Hide isolated values** leaves those out instead, as Matplotlib's plain line style does.
+A line plot joins each group's readings in time order. It breaks where a reading is missing, or where the next reading comes later than expected: more than the column's usual interval (the commonest spacing between its readings in each source), plus a quarter. A reading with no neighbour within that is drawn as a dot, so gaps in the logging show. **Plot options → Hide isolated values** leaves those out instead, as Matplotlib's plain line style does.
 
 Long logs draw quickly: each line keeps only the readings that change what a pixel shows.
 
@@ -88,6 +88,6 @@ Long logs draw quickly: each line keeps only the readings that change what a pix
 
 ## Exporting
 
-**Export** in the right sidebar saves the plot as applied: **PNG…** at the DPI set under **Visual**, **SVG…** for editing in a drawing program, or **PDF…** for a journal or a report. **Visual → Size in** gives the canvas size in pixels, mm or inches. The default is 640 × 480 at 100 DPI, in DejaVu Sans with Matplotlib's colours. The preview on screen fits the pane; exports use the canvas size.
+**Export** in the right sidebar saves the plot as applied: **PNG…** at the DPI set under **Size and export**, **SVG…** for editing in a drawing program, or **PDF…** for a journal or a report. **Size and export → Size in** gives the canvas size in pixels, mm or inches. The default is 640 × 480 at 100 DPI, in DejaVu Sans with Matplotlib's colours. The preview on screen fits the pane; exports use the canvas size.
 
 > Changing appearance (legend, style, axes, components) redraws without reading the table again, so it is quick even for large datasets.
