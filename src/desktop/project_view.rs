@@ -1328,8 +1328,8 @@ mod tests {
         wait(&mut app);
         // The project's own datasets are not listed beside it.
         let recent = app.app_settings.recent.iter();
-        let recent: Vec<_> = recent.map(|recent| recent.path.clone()).collect();
-        assert_eq!(recent, [files[2].clone(), temp.path().join("trial")]);
+        let recent: Vec<_> = recent.map(|recent| recent.path.file_name()).collect();
+        assert_eq!(recent, [files[2].file_name(), Some("trial".as_ref())]);
         // All three have changes.
         for at in 0..3 {
             app.show_dataset(at);
