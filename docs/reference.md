@@ -1081,6 +1081,14 @@ demo's views or how plots are drawn, draw them again with
    for every dataset; a saved view keeps the look itself, so it opens the
    same after a preset is changed or deleted.
    Only visible rows are rendered, using 18-point rows.
+   Click a column's name for a menu on that column: sort by it, open **Filters**
+   or **Aggregate** with it chosen, plot it over time (against the table's
+   datetime column), as a distribution or as counts, or hide it. Sorting,
+   hiding and plotting are steps in **History**, applied at once. Plotting from
+   the menu replaces the plotted columns and clears axis titles, limits, log
+   scales, reference lines and notes, which were set for the earlier plot;
+   groups, panels and styles stay. The table keeps its place and the column
+   widths you set from one step to the next.
    Use **Columns**, **Filters**, and **Sort** in the table's left sidebar to configure
    the view. The column selector in a Simplified Table lists only columns in
    that preset. Drag a column by its handle in **Columns**, then press **Apply

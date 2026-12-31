@@ -1373,6 +1373,47 @@ impl Desktop {
         chosen.is_some()
     }
 
+    /// Open the left sidebar at a section, brought into view.
+    fn open_section(&mut self, section: Section) {
+        self.open.table_controls.section = Some(section);
+        if !std::mem::replace(&mut self.app_settings.sidebars.left_open, true) {
+            self.sidebars_changed = true;
+        }
+        self.reveal_section = true;
+    }
+
+    /// Open Filters with a column chosen.
+    pub(super) fn open_filter_form(&mut self, field: &str) {
+        let drafts = &mut self.open.table_controls.drafts;
+        if drafts.filter_field != field {
+            drafts.filter_field = field.to_owned();
+            drafts.filter_draft = FilterDraft::default();
+            drafts.categories = None;
+            drafts.filter_kind = None;
+        }
+        self.open_section(Section::Filters);
+    }
+
+    /// Open Aggregate with a column in its place there: numbers among the
+    /// values, times as the time bins' column, and others to group by.
+    pub(super) fn open_summary_form(&mut self, field: &str, kind: FieldKind) {
+        self.open.table_controls.drafts.aggregate.add(field, kind);
+        self.open_section(Section::Aggregate);
+    }
+
+    /// The step that hides one of the shown view's columns.
+    pub(super) fn without_column(&mut self, field: &str) -> Option<TableEdit> {
+        let state = self.active_table_state()?;
+        let revision = self.open.revision.as_ref()?;
+        let columns = state
+            .columns
+            .get_or_init(|| view_columns(revision, &state.settings));
+        let mut kept = columns.selected.clone();
+        kept.retain(|name| name != field);
+        let fields = (kept != columns.defaults).then_some(kept);
+        Some(TableEdit::Columns { fields })
+    }
+
     pub(super) fn table_sidebar(&mut self, ui: &mut egui::Ui) {
         let local_status = self.local_status();
         let Some(state) = self.active_table_state() else {
@@ -1542,6 +1583,9 @@ impl Desktop {
                 .note(note)
                 .group(section.group())
         });
+        if std::mem::take(&mut self.reveal_section) {
+            ui.data_mut(|data| data.insert_temp(super::reveal_section(), ()));
+        }
         sidebar_sections(
             ui,
             ("table_sections", view),
@@ -4188,5 +4232,92 @@ mod tests {
             desktop.open.table_controls.drafts.categories,
             Some(categories)
         );
+    }
+
+    #[test]
+    fn a_columns_menu_makes_steps_and_opens_forms() -> Result<()> {
+        use crate::desktop::{column_menu::ColumnAction, ViewDisplay};
+        use crate::plot_view::PlotType;
+        use std::path::Path;
+
+        let temp = tempfile::tempdir()?;
+        let workspace = temp.path().join("cache");
+        let config = crate::model::Config::load(Path::new("demo/schemas.toml"))?;
+        let revision = crate::ingest::scan(Path::new("demo/logs"), &workspace, &config)?;
+        let mut doc = Document::new(workspace, revision.id.clone());
+        let view = doc.add_table(TableLayout::Full)?;
+        let mut desktop = Desktop::default();
+        desktop.start_document(doc, revision);
+        let field = "particle-monitor_PM2.5";
+        let steps = |desktop: &Desktop| {
+            let doc = desktop.open.document.as_ref().unwrap();
+            doc.table_history(view).unwrap().edits().len()
+        };
+        let sort = ColumnAction::Sort { descending: true };
+        desktop.column_action(view, field, FieldKind::Number, None, sort);
+        let sorted = desktop.active_table_state().unwrap().settings.sort.clone();
+        assert_eq!(
+            sorted,
+            Some(Sort {
+                field: field.into(),
+                descending: true
+            })
+        );
+        assert_eq!(steps(&desktop), 1);
+
+        // The forms open with the column in them, and make no step yet.
+        desktop.app_settings.sidebars.left_open = false;
+        desktop.column_action(view, field, FieldKind::Number, None, ColumnAction::Filter);
+        assert!(desktop.app_settings.sidebars.left_open && desktop.reveal_section);
+        let controls = &desktop.open.table_controls;
+        assert_eq!(controls.drafts.filter_field, field);
+        assert!(controls.section == Some(Section::Filters));
+        desktop.column_action(view, "site", FieldKind::Text, None, ColumnAction::Summarise);
+        let controls = &desktop.open.table_controls;
+        assert!(controls.section == Some(Section::Aggregate));
+        assert_eq!(steps(&desktop), 1);
+
+        // A plot shows at once, in place of the table.
+        let plot = ColumnAction::PlotOverTime;
+        desktop.column_action(view, field, FieldKind::Number, Some("timestamp"), plot);
+        assert_eq!(desktop.table_display(), ViewDisplay::Plot);
+        assert_eq!(steps(&desktop), 2);
+        let doc = desktop.open.document.as_ref().unwrap();
+        let general = doc.table_history(view).unwrap().plot_settings().general;
+        assert_eq!(
+            (general.plot_type, general.x, general.y),
+            (PlotType::Line, vec!["timestamp".into()], vec![field.into()])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_columns_menu_hides_it_from_the_shown_columns() -> Result<()> {
+        use crate::{desktop::column_menu::ColumnAction, ingest, model::Config};
+        use std::path::Path;
+
+        let temp = tempfile::tempdir()?;
+        let workspace = temp.path().join("cache");
+        let config = Config::load(Path::new("demo/schemas.toml"))?;
+        let revision = ingest::scan(Path::new("demo/logs"), &workspace, &config)?;
+        let mut doc = Document::new(workspace, revision.id.clone());
+        let view = doc.add_table(TableLayout::Full)?;
+        let mut desktop = Desktop::default();
+        desktop.start_document(doc, revision);
+        let shown = |desktop: &mut Desktop| {
+            let state = desktop.active_table_state().unwrap();
+            let revision = desktop.open.revision.as_ref().unwrap();
+            view_columns(revision, &state.settings).selected
+        };
+        let all = shown(&mut desktop);
+        for hidden in 1..=2 {
+            let first = shown(&mut desktop)[0].clone();
+            let kind = FieldKind::Text;
+            desktop.column_action(view, &first, kind, None, ColumnAction::Hide);
+            assert_eq!(shown(&mut desktop), all[hidden..]);
+        }
+        desktop.apply_table_action(view, Action::Undo)?;
+        assert_eq!(shown(&mut desktop), all[1..]);
+        Ok(())
     }
 }

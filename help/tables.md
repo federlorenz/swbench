@@ -7,6 +7,17 @@ A **view** shows the readings of every source as one table, a row per reading, w
 
 Large tables stay fast: only the rows on screen are read, and the view is prepared in the background, with **Activity** showing progress.
 
+## From a column's name
+
+Click a column's name for a menu of what is done most often with it:
+
+- **Sort smallest first** or **largest first** (**A to Z**, or **earliest first**, for text and times), and **Clear sort**. An arrow beside the name shows the sort.
+- **Filter…** and **Summarise…** open **Filters** or **Aggregate** in the left sidebar with the column chosen. Fill in the rest and press **Apply**.
+- **Plot over time**, **Plot distribution** or, for text, **Plot counts**: the plot of that column, in place of what the view plotted. Groups, panels and styles stay; axis titles, limits, reference lines and notes made for the earlier plot go. **Undo** brings them back.
+- **Hide**: leave the column out. **Columns** has it to tick again.
+
+Drag the line between two names to change a column's width, or double-click it to fit the column.
+
 ## Shaping the table
 
 The left sidebar's sections each change the table and record a step when you press **Apply**:

@@ -46,6 +46,24 @@ pub(super) struct AggregateControls {
     skip_nonpositive: bool,
 }
 
+impl AggregateControls {
+    /// Put a column where a summary of it would have it.
+    pub fn add(&mut self, field: &str, kind: FieldKind) {
+        match kind {
+            FieldKind::Number | FieldKind::Record | FieldKind::Duration => {
+                self.values.insert(field.to_owned());
+            }
+            FieldKind::Timestamp => {
+                self.time_enabled = true;
+                field.clone_into(&mut self.time_field);
+            }
+            FieldKind::Text | FieldKind::Boolean => {
+                self.groups.insert(field.to_owned());
+            }
+        }
+    }
+}
+
 impl Default for AggregateControls {
     fn default() -> Self {
         Self {
