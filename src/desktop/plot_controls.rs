@@ -39,7 +39,7 @@ mod panel_designer;
 pub(super) mod style_editor;
 pub(super) use style_editor::StyleItem;
 
-#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(super) enum Section {
     General,
     Grouping,
@@ -194,6 +194,11 @@ pub(super) struct Controls {
 }
 
 impl Controls {
+    /// The plot type chosen, applied or not.
+    pub(super) fn plot_type(&self) -> PlotType {
+        self.draft.general.plot_type
+    }
+
     /// The notes in the form, and as applied.
     pub(super) fn notes(&self) -> (&PlotNotes, &PlotNotes) {
         (&self.draft.notes, &self.applied.notes)
@@ -2849,6 +2854,9 @@ impl Desktop {
                     .group(section.group())
             })
             .collect();
+        if std::mem::take(&mut self.reveal_plot_section) {
+            ui.data_mut(|data| data.insert_temp(super::reveal_section(), ()));
+        }
         sidebar_sections(
             ui,
             ("plot_sections", view),

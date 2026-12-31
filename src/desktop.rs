@@ -717,7 +717,7 @@ impl DatasetDialog {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum MetadataRequest {
     Export,
     Import,
@@ -778,6 +778,7 @@ enum Finished {
     },
 }
 
+mod action_search;
 mod app_settings;
 mod background;
 mod bundled_schemas;
@@ -928,6 +929,10 @@ struct Desktop {
     extension: Option<Box<dyn Extension>>,
     /// Bring the open section of the left sidebar into view next.
     reveal_section: bool,
+    /// Bring the open plot section into view next.
+    reveal_plot_section: bool,
+    /// The search of actions, while it is open.
+    action_search: Option<action_search::ActionSearch>,
     /// Whether the sidebars' widths changed since the settings were saved.
     sidebars_changed: bool,
     /// Whether the recent datasets and projects changed since then.
@@ -1123,6 +1128,8 @@ impl Default for Desktop {
             words: AppWords::default(),
             extension: None,
             reveal_section: false,
+            reveal_plot_section: false,
+            action_search: None,
             sidebars_changed: false,
             recent_changed: false,
             window_as_opened: Default::default(),
@@ -2242,6 +2249,7 @@ impl eframe::App for Desktop {
                 .saturating_sub(self.background.bytes()),
         );
         let modal_open = self.dataset_dialog.is_some()
+            || self.action_search.is_some()
             || self.unsaved_prompt.is_some()
             || self.projects.dialog.is_some()
             || self.projects.views_prompt.is_some()
@@ -2289,6 +2297,7 @@ impl eframe::App for Desktop {
         self.views_dialogs(ctx, parent);
         self.analysis_window(ctx);
         self.view_dialog(ctx);
+        self.action_search_window(ctx);
         self.combine_dialog(ctx);
         self.source_table_modal(ctx);
         self.dataset_popup(ctx, parent);

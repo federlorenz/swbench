@@ -17,7 +17,7 @@ const NEW_DATASETS: [(DatasetDialog, &str); 2] = [
 
 impl Desktop {
     /// Every way to make a dataset: the workbench's, then the app's.
-    fn new_datasets(&self) -> Vec<extension::NewDataset> {
+    pub(super) fn new_datasets(&self) -> Vec<extension::NewDataset> {
         NEW_DATASETS
             .iter()
             .map(|(dialog, about)| extension::NewDataset {
@@ -29,7 +29,7 @@ impl Desktop {
     }
 
     /// Start making a dataset in way `index` of [`Self::new_datasets`].
-    fn new_dataset(&mut self, ctx: &egui::Context, index: usize) {
+    pub(super) fn new_dataset(&mut self, ctx: &egui::Context, index: usize) {
         match NEW_DATASETS.get(index) {
             Some((dialog, _)) => self.dataset_dialog = Some(*dialog),
             None => self.with_extension(ctx, |extension, workbench| {
@@ -327,6 +327,7 @@ impl Desktop {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_enabled_ui(!modal_open, |ui| {
                         ui.toggle_value(&mut self.show_activity, "Activity");
+                        self.action_search_button(ui);
                     });
                 });
             });

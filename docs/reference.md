@@ -1678,6 +1678,13 @@ last are kept there too, by path: the first screen lists five, and **Open
 recent** in the **Dataset** and **Project** menus up to ten, with **Clear this
 list**. The demo dataset and project are not listed.
 **Activity** controls the scan and operation log.
+**Search actions** in the menu bar (**Ctrl+K**, Cmd on macOS) finds by name or
+by a related word the sections and settings of a view's sidebars, the commands
+of the menus, saved views and help pages. The arrow keys choose, **Enter** or a
+click goes there, and **Esc** closes it. It opens the section that has a
+setting, scrolled into view, and changes nothing until **Apply**. A view's
+sections are listed while a Full or Simplified view is open. An app's own menus,
+such as **ODK**, are not searched.
 Older table views display imported
 records without applying historical analysis settings.
 

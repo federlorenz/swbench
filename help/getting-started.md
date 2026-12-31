@@ -13,6 +13,7 @@ SWBench is for field data: sensor logfiles, CSV and Excel files, and ODK forms. 
 - **Sections** open with a click on their header, which closes the others; **Ctrl-click** (**Cmd-click** on a Mac) opens or closes one and leaves the rest open. A header says what the section holds, such as **Filters · 2**, **General · Line** or **Columns · 12 of 40**. A dot on a plot or figure section means its changes aren't applied yet; a bar at the bottom of the sidebar lists those sections, opens one to apply it, or **Discard**s their changes.
 - **Collapse** a sidebar with the arrow at its top, **Ctrl+B** for the left one or **Ctrl+Shift+B** for the right one (**Cmd** on a Mac). Collapsed, it shows a small button for each section, which opens the sidebar there. Drag a sidebar's inner edge to resize it; the app remembers both sidebars' widths and whether they are open.
 - **Open again**: the first screen lists the datasets and projects you opened last, and so does **Open recent** in the **Dataset** and **Project** menus. The **×** beside one leaves it out of the list; its file stays. The window opens at the size you left it.
+- **Search actions**, at the right of the menu bar or **Ctrl+K** (**Cmd+K** on a Mac): type a word or two of what you want, such as `log axis`, `hourly means` or `deming`, and press **Enter** to go there. It finds the sections and settings of a view's two sidebars, the menus' commands, your saved views and these help pages.
 - **The status bar** at the bottom says what the app is doing and reports problems.
 
 ## The main steps

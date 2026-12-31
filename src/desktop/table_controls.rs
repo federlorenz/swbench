@@ -32,6 +32,7 @@ mod column_edits;
 mod join_form;
 mod link_form;
 mod match_form;
+pub(super) mod search_entries;
 mod shared_form;
 mod view_bar;
 pub(super) use column_edits::column_reference;
