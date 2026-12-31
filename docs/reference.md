@@ -59,7 +59,8 @@ demo's views or how plots are drawn, draw them again with
 `HELP_FIGURES_WRITE=1 cargo test --release help_figures`.
 
 1. Choose **Dataset → New dataset → Scan folder**. The defaults use the bundled CSV and
-   Excel demo and its schema folder. The scan opens **Sources**, showing each
+   Excel demo and its schema folder. A new dataset opens on **Full Table 1**, a
+   Full View of its readings, with **Sources** in the tab before it, showing each
    imported source’s identifier, sensor filter value, row count, tags, UTC
    start and end times, and length. Columns run: identifier, monitor/sensor name, rows, start, end,
    length, then metadata tags: scanned folder tags and scan tags, header tags
@@ -124,7 +125,9 @@ demo's views or how plots are drawn, draw them again with
    To import a single CSV or Excel file without a schema, choose
    **Dataset → New dataset → Import CSV or Excel…** instead (see
    [Import CSV or Excel](#import-csv-or-excel)).
-2. Select **Main view** to browse the imported records. Choose **New → Full View**
+2. The new dataset's Full View is ready to filter, summarise and plot.
+   **New → Main View** browses the imported records, with the file each came
+   from. Choose **New → Full View**
    to start with all measurements and metadata, or **New → Simplified View**
    to start with identifier, timestamp, elapsed, start, end, length, scan tags, user-added
    metadata, and schema fields marked `simplified_view`. Metadata from
@@ -1821,7 +1824,7 @@ file and shows an import screen:
   3 columns) from 1,536 rows."
 
 **Import** stores the readings in the cache as Parquet, as a scan does,
-with each source's rows in time order, and opens **Sources** (or adds the
+with each source's rows in time order, and opens a Full View of them (or adds the
 sources to the dataset shown, if chosen, with the same duplicate, type and identifier
 rules as adding a scan). **Needs attention** lists rows left out (no
 readable timestamp, a local time the clock skipped, no identifier or

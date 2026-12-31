@@ -13,7 +13,7 @@
 - **All variables**: also keep the columns the schema doesn't name, as text.
 - **Verify source contents**: read every file in full to check it against the cache, instead of trusting its size and modification time.
 
-Press **Scan folder**. Up to four files are read at once, the **Activity** menu shows progress, and **Cancel scan** stops it. The scan opens **Sources** when it is done.
+Press **Scan folder**. Up to four files are read at once, the **Activity** menu shows progress, and **Cancel scan** stops it. When it is done, the new dataset opens on a table of its readings, **Full Table 1**. The **Sources** tab beside it lists what was read, and **Needs attention**, at the right, appears if any file had a problem.
 
 ## Files that don't fit
 

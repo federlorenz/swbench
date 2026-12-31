@@ -468,8 +468,10 @@ mod tests {
         scan(&mut app, &temp.path().join("hall"), 5);
         assert_eq!(titles(&app), ["kitchen (not saved)", "hall (not saved)"]);
         assert_eq!((app.place, rows(&app)), (1, 5));
-        assert!(app.open.tab == Tab::Sources);
-        assert!(app.visible_views().iter().all(|(id, _, _)| *id != view));
+        assert!(app.open.tab == Tab::Table && app.open.sources_open);
+        let views = app.visible_views();
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0].1, "Full Table 1");
         // The kitchen's table waits with other views' in the background.
         assert_eq!(app.background.len(), 1);
 
