@@ -75,13 +75,13 @@ pub fn color_range(
     };
     let (typed_low, typed_high) = components
         .color_limits(scale == ColorScale::Time)
-        .map_err(|error| anyhow!("{error}. Change it under Components."))?;
+        .map_err(|error| anyhow!("{error}. Change it under Plot options."))?;
     // Counts are typed as they are, also on a log scale.
     let typed = |limit: Option<f64>| match (limit, scale) {
         (Some(limit), ColorScale::Log) => {
             anyhow::ensure!(
                 limit > 0.0,
-                "Colour limits on a log scale must be above zero. Change them under Components."
+                "Colour limits on a log scale must be above zero. Change them under Plot options."
             );
             Ok(Some(limit.log10()))
         }

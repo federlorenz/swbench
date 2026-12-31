@@ -364,6 +364,8 @@ fn unapplied_bar<T: Copy>(
     (open, discard)
 }
 
+/// A section's header. Only an open section has its colour, so that it stands
+/// out, and one in red, which needs something before the plot can be drawn.
 fn sidebar_tab(
     ui: &mut egui::Ui,
     width: f32,
@@ -374,8 +376,13 @@ fn sidebar_tab(
 ) -> bool {
     let (inactive, active, accent) = tab_palette(ui.visuals().dark_mode, color);
     let rgb = |(r, g, b)| Color32::from_rgb(r, g, b);
-    let fill = rgb(if selected { active } else { inactive });
-    let accent = rgb(accent);
+    let (fill, accent) = if selected {
+        (rgb(active), rgb(accent))
+    } else if matches!(color, SidebarTabColor::Red) {
+        (rgb(inactive), rgb(accent))
+    } else {
+        (Color32::TRANSPARENT, ui.visuals().text_color())
+    };
     sidebar_tab_drawn(ui, width, label, selected, fill, accent, unapplied)
 }
 
@@ -409,21 +416,28 @@ fn sidebar_tab_drawn(
     accent: Color32,
     unapplied: bool,
 ) -> bool {
+    // Under the button, so that a closed section lights up with the mouse.
+    let behind = ui.painter().add(egui::Shape::Noop);
     let response = ui
         .scope(|ui| {
             ui.spacing_mut().button_padding.x = 16.0;
+            let text = egui::RichText::new(label).color(accent);
+            let text = if selected { text.strong() } else { text };
+            let stroke = if selected { accent } else { fill };
             ui.add(
-                egui::Button::new(egui::RichText::new(label).strong().color(accent))
+                egui::Button::new(text)
                     .min_size(egui::vec2(width, 23.0))
                     .truncate()
                     .fill(fill)
-                    .stroke(egui::Stroke::new(
-                        1.0_f32,
-                        if selected { accent } else { fill },
-                    )),
+                    .stroke(egui::Stroke::new(1.0_f32, stroke)),
             )
         })
         .inner;
+    if fill == Color32::TRANSPARENT && response.hovered() {
+        let hover = ui.visuals().widgets.hovered.weak_bg_fill;
+        ui.painter()
+            .set(behind, egui::Shape::rect_filled(response.rect, 3.0, hover));
+    }
     let center = egui::pos2(response.rect.left() + 8.0, response.rect.center().y);
     let points = if selected {
         [
@@ -465,16 +479,16 @@ fn rail_label(label: &str) -> String {
         "Highlights" => "Hl",
         "History" => "Hi",
         "Reference lines" => "Rl",
-        "Canvas" => "Cv",
-        "Components" => "Cp",
+        "Gridlines" => "Gl",
+        "Plot options" => "Po",
         "Plots and layout" => "Pl",
         _ => return label.chars().take(2).collect(),
     }
     .to_owned()
 }
 
-/// A collapsed sidebar's sections: a small button for each, in its colour,
-/// with two letters and its name on hover, and the dot of changes not yet
+/// A collapsed sidebar's sections: a small button for each, with two
+/// letters and its name on hover, and the dot of changes not yet
 /// applied. Returns the section clicked, to open the sidebar at.
 fn section_rail<T: Copy>(
     ui: &mut egui::Ui,
@@ -484,12 +498,10 @@ fn section_rail<T: Copy>(
     let mut chosen = None;
     ui.add_space(6.0);
     ui.spacing_mut().item_spacing.y = 3.0;
-    for &(section, label, color) in sections {
-        let (inactive, _, accent) = tab_palette(ui.visuals().dark_mode, color);
+    for &(section, label, _) in sections {
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(SIDEBAR_BUTTON_WIDTH, 21.0), egui::Sense::click());
-        let fill = Color32::from_rgb(inactive.0, inactive.1, inactive.2);
-        let text = Color32::from_rgb(accent.0, accent.1, accent.2);
+        let (fill, text) = (ui.visuals().faint_bg_color, ui.visuals().text_color());
         let painter = ui.painter();
         painter.rect_filled(rect, 3.0, fill);
         if response.hovered() {
@@ -551,17 +563,17 @@ fn toggle_section<T: Copy + PartialEq>(
     }
 }
 
-/// The sections of a sidebar, each under its header, with the group
-/// headings between them. A click opens a section and closes the others;
-/// Ctrl-click (Cmd-click on a Mac) opens or closes one and leaves the rest.
-/// `expanded` is the section opened last; the others kept open are in the
-/// sidebar's memory.
 /// The id of a request to bring the section just opened from elsewhere, such
 /// as a column's menu, into view.
 fn reveal_section() -> egui::Id {
     egui::Id::new("reveal section")
 }
 
+/// The sections of a sidebar, each under its header, with the group
+/// headings between them. A click opens a section and closes the others;
+/// Ctrl-click (Cmd-click on a Mac) opens or closes one and leaves the rest.
+/// `expanded` is the section opened last; the others kept open are in the
+/// sidebar's memory.
 fn sidebar_sections<T: Copy + Eq + std::hash::Hash + Send + Sync + 'static>(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash,

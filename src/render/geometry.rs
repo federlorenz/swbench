@@ -885,7 +885,7 @@ fn check_points(
         count <= MAX_POINTS,
         "There are {count} values to show as points, and at most {MAX_POINTS} are drawn. Choose \
          a column for one value per household or monitor under General, or untick Show points \
-         under Components; violins show the shape of many values"
+         under Plot options; violins show the shape of many values"
     );
     Ok(true)
 }

@@ -242,10 +242,10 @@ impl Section {
             (Self::References, "Reference lines", Green),
             (Self::Notes, "Notes", Green),
             (Self::Legend, "Legend", Green),
-            (Self::Visual, "Visual", Purple),
-            (Self::Canvas, "Canvas", Purple),
-            (Self::Components, "Components", Purple),
-            (Self::Panel, "Panel", Purple),
+            (Self::Visual, "Size and export", Purple),
+            (Self::Canvas, "Gridlines", Purple),
+            (Self::Components, "Plot options", Purple),
+            (Self::Panel, "Panels", Purple),
             (Self::Style, "Style", Purple),
         ]
     };
@@ -526,7 +526,7 @@ impl Controls {
             );
             ui.weak(
                 "Events start where readings rise above a level, or where the marker column \
-                 changes, as chosen under Components. Each event's readings are drawn over \
+                 changes, as chosen under Plot options. Each event's readings are drawn over \
                  the minutes from its start, with their mean.",
             );
             return;
@@ -603,7 +603,7 @@ impl Controls {
                      show them as panels to tell them apart.",
                 );
                 if self.applied.components.shows_density(plot_type) {
-                    ui.weak("Not shown while Components is set to density cells.");
+                    ui.weak("Not shown while Plot options is set to density cells.");
                 }
             }
         }
@@ -870,11 +870,11 @@ impl Controls {
         if applied.components.bar_order != BarOrder::Categories {
             match applied.general.plot_type {
                 PlotType::Bar => ui.weak(
-                    "Bars are sorted by value under Components; this order applies with \
+                    "Bars are sorted by value under Plot options; this order applies with \
                      Category order.",
                 ),
                 PlotType::Estimates => ui.weak(
-                    "Rows are sorted by value under Components; this order applies with \
+                    "Rows are sorted by value under Plot options; this order applies with \
                      Table order.",
                 ),
                 _ => ui.weak(""),
@@ -1045,7 +1045,7 @@ fn axes_controls(
         .on_disabled_hover_text("Categories always show in full.");
         ui.end_row();
     };
-    ui.weak("Axis titles are set under Style.");
+    ui.weak("Axis titles are set under Style, and date labels under Size and export.");
     ui.label("Limits");
     egui::Grid::new("axis_limits")
         .num_columns(2)
@@ -2966,7 +2966,7 @@ impl Desktop {
                         let valid = !panel.variables.is_empty();
                         ui.add_enabled(
                             (!panel.enabled || valid) && *panel != controls.applied.panel,
-                            egui::Button::new("Apply panel settings"),
+                            egui::Button::new("Apply panels"),
                         )
                         .clicked()
                         .then(|| {
@@ -2990,7 +2990,7 @@ impl Desktop {
                         ui.checkbox(&mut canvas.minor_grid, "Show minor gridlines");
                         ui.add_enabled(
                             *canvas != controls.applied.canvas,
-                            egui::Button::new("Apply canvas settings"),
+                            egui::Button::new("Apply gridlines"),
                         )
                         .clicked()
                         .then(|| PlotEdit::Canvas {
@@ -3088,7 +3088,7 @@ impl Desktop {
                         }
                         ui.add_enabled(
                             valid.is_ok() && *components != controls.applied.components,
-                            egui::Button::new("Apply components"),
+                            egui::Button::new("Apply plot options"),
                         )
                         .clicked()
                         .then(|| PlotEdit::Components {
@@ -3205,7 +3205,7 @@ impl Desktop {
                         let apply = ui
                             .add_enabled(
                                 valid.is_ok() && controls.draft.visual != controls.applied.visual,
-                                egui::Button::new("Apply visual settings"),
+                                egui::Button::new("Apply size and dates"),
                             )
                             .clicked();
                         export = export_controls(ui, display, no_records);

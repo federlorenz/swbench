@@ -67,7 +67,7 @@ struct Entry {
 
 /// What a plot's sections hold, each with its section and other words for it.
 /// An empty name is the section itself.
-const PLOT_ENTRIES: [(&str, PlotSection, &str); 50] = {
+const PLOT_ENTRIES: [(&str, PlotSection, &str); 49] = {
     use PlotSection::*;
     [
         ("", General, "plot type x y axis columns"),
@@ -115,7 +115,7 @@ const PLOT_ENTRIES: [(&str, PlotSection, &str); 50] = {
         ),
         ("", Notes, "text arrow annotation label annotate"),
         ("", Legend, "key position show hide"),
-        ("", Visual, "size resolution"),
+        ("", Visual, "size resolution visual"),
         ("Export the plot", Visual, "save png svg pdf image figure"),
         (
             "Plot size",
@@ -124,10 +124,9 @@ const PLOT_ENTRIES: [(&str, PlotSection, &str); 50] = {
         ),
         ("Resolution (DPI)", Visual, "png 300 600"),
         ("Date labels", Visual, "concise shared date time ticks"),
-        ("", Canvas, "grid background"),
-        ("Gridlines", Canvas, "major minor grid"),
+        ("", Canvas, "grid background canvas major minor"),
         ("Background colour", Canvas, "white transparent"),
-        ("", Components, "error bars fits bins statistics"),
+        ("", Components, "components error bars fits bins statistics"),
         (
             "Error bars and bands",
             Components,

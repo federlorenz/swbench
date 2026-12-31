@@ -479,7 +479,7 @@ pub(in crate::desktop) fn style_controls(
                 1.0,
             );
             line_editor(ui, &id, &mut style.canvas.major_grid, grid);
-            ui.weak("Shown or hidden under Canvas.");
+            ui.weak("Shown or hidden under Gridlines.");
         }
         StyleItem::MinorGrid => {
             let grid = AutoLine::new(
@@ -490,7 +490,7 @@ pub(in crate::desktop) fn style_controls(
                 1.0,
             );
             line_editor(ui, &id, &mut style.canvas.minor_grid, grid);
-            ui.weak("Shown or hidden under Canvas.");
+            ui.weak("Shown or hidden under Gridlines.");
         }
         StyleItem::Title => {
             egui::Grid::new("style_title")
@@ -642,7 +642,7 @@ pub(in crate::desktop) fn style_controls(
                 &mut parts.means,
                 (edge, Some(Color::opaque(background))),
             );
-            ui.weak("Outliers and means show when ticked under Components.");
+            ui.weak("Outliers and means show when ticked under Plot options.");
         }
         StyleItem::ScatterLines => {
             let lines = &mut style.scatter;
@@ -709,7 +709,7 @@ pub(in crate::desktop) fn style_controls(
             );
             ui.weak(
                 "Lines and summary rows left without a colour take their series' colour. \
-                 Each shows when chosen under Components.",
+                 Each shows when chosen under Plot options.",
             );
         }
         StyleItem::HeatmapCells => {
