@@ -1,6 +1,6 @@
 //! Keyboard shortcuts: Ctrl (Cmd on macOS) with Z to undo, Shift+Z or Y to
 //! redo, S to save the dataset, O to open one, B to collapse or expand the
-//! left sidebar and Shift+B the right one.
+//! left sidebar and Shift+B the right one, and K to search actions.
 use super::*;
 use egui::{Key, KeyboardShortcut, Modifiers};
 
@@ -16,6 +16,9 @@ pub(super) const TOGGLE_LEFT_SIDEBAR: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND, Key::B);
 pub(super) const TOGGLE_RIGHT_SIDEBAR: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::B);
+/// Find an action by name, as in code editors.
+pub(super) const SEARCH_ACTIONS: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND, Key::K);
 
 /// A label with its shortcut, for a tooltip: "Undo (Ctrl+Z)".
 pub(super) fn with_shortcut(
@@ -32,6 +35,10 @@ impl Desktop {
     /// to its own undo.
     pub(super) fn keyboard_shortcuts(&mut self, ctx: &egui::Context, modal_open: bool) {
         if modal_open || self.job.is_some() {
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_shortcut(&SEARCH_ACTIONS)) {
+            self.open_action_search();
             return;
         }
         let typing = ctx.wants_keyboard_input();

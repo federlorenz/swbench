@@ -32,6 +32,7 @@ mod column_edits;
 mod join_form;
 mod link_form;
 mod match_form;
+pub(super) mod search_entries;
 mod shared_form;
 pub(super) use column_edits::column_reference;
 use column_edits::TableContext;
@@ -94,7 +95,7 @@ pub(super) enum ViewDialog {
     Delete { selected: Option<String> },
 }
 
-#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Section {
     Columns,
     AddColumn,
