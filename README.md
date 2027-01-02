@@ -53,6 +53,10 @@ Point it at a folder of logfiles from your loggers, or sign in to your ODK serve
 - **Works offline.** Your data stays in your files; the app goes online only when you ask it to, such as for a street map, an ODK server or an assistant.
 - **Built-in help, a demo dataset** with an example of every plot type, **and a demo project** of four linked datasets.
 
+## The workbench server
+
+The folder [`server`](server/README.md) holds the start of a second program: a server that keeps the records a group of labs shares, such as which devices they own, with pages that open in a browser. It is new and not part of the releases. SWBench does not need it.
+
 ## Download
 
 Installers for Windows, macOS and Linux are on the [Releases page](https://github.com/federlorenz/swbench/releases/latest).

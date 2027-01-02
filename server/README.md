@@ -1,0 +1,105 @@
+# Workbench server
+
+The server keeps the records that the workbench apps share, and serves the pages of **LWBench**, the app for running a lab. People open it in a browser.
+
+This is its first step. So far it has:
+
+- **First setup**: the first administrator and the labs.
+- **Sign-in** with an email and a password.
+- **Devices**: a list of every lab's devices, with a search.
+- **Register a device**: it gets a permanent ID, such as `WB-7K3M-Q2XA`, and a label with a QR code to print. The ID never changes, so a renamed device keeps its label.
+- **A page for each device**, with its history: who changed what, when and why.
+
+Everybody signed in sees every lab's devices. Only administrators, and a lab's managers, change them. There is no page yet for adding people to the labs, so for now the first administrator is the only account.
+
+## Try it on your computer
+
+You need [Docker](https://docs.docker.com/get-started/get-docker/). In this folder (`server`):
+
+1. Make the settings file, with a random password between the server and its database:
+
+   ```sh
+   echo "WORKBENCH_DATABASE_PASSWORD=$(openssl rand -hex 24)" > .env
+   ```
+
+   On Windows, copy `.env.example` to `.env` and type a long random password of letters and digits after the `=`.
+
+2. Start the server. The first time takes several minutes, because Docker compiles it:
+
+   ```sh
+   docker compose up --detach --build
+   ```
+
+3. Read the setup code in the log:
+
+   ```sh
+   docker compose logs server
+   ```
+
+4. Open <http://localhost:8080> and fill in the form.
+
+`docker compose stop` stops it and keeps the records. **`docker compose down --volumes` deletes the records for good.**
+
+## Before other people use it
+
+As it starts here, only the computer it runs on can open it. On a rented server it needs an address of its own and HTTPS in front of it, because passwords must not travel over plain HTTP. That part is not in this folder yet. Once there is HTTPS, set `WORKBENCH_ADDRESS` in `.env` to the `https://` address.
+
+## Backups
+
+Make one each day, and keep it on another computer:
+
+```sh
+docker compose exec -T database pg_dump --username workbench workbench > backup.sql
+```
+
+A backup holds the whole database, with the email addresses and the scrambled passwords, so keep it private. To go back to one (**this replaces the records that are there now**):
+
+```sh
+docker compose stop server
+docker compose exec -T database dropdb --username workbench workbench
+docker compose exec -T database createdb --username workbench workbench
+docker compose exec -T database psql --username workbench --quiet --set ON_ERROR_STOP=1 workbench < backup.sql
+docker compose start server
+```
+
+## Updates
+
+Make a backup first. Then get the new version and start it, which also brings the database up to date:
+
+```sh
+git pull
+docker compose up --detach --build
+```
+
+## A forgotten password
+
+```sh
+docker compose run --rm server workbench-server new-password someone@example.org
+```
+
+It shows a new random password once, and signs the person out everywhere.
+
+## Settings
+
+| Variable | What it says | If it is not set |
+| --- | --- | --- |
+| `DATABASE_URL` | Where the database is | The server does not start. `compose.yaml` sets it. |
+| `WORKBENCH_ADDRESS` | The address people open | `http://localhost:8080` |
+| `WORKBENCH_LISTEN` | The address and port the server listens on | `127.0.0.1:8080`, and `0.0.0.0:8080` inside Docker |
+| `RUST_LOG` | How much goes in the log | `info` |
+
+## Working on it
+
+- `../records` holds the records themselves and their rules, without a database or a page. SWBench and MWBench will use it too.
+- `migrations` holds the database's tables. A migration that has been merged is never edited: a change is a new file.
+- `src/store.rs` is the only place that talks to the database, `src/account.rs` has the passwords and sign-in, and `src/web` the pages.
+
+The tests of the pages need a PostgreSQL server, and make and remove databases of their own in it. Without the variable they do nothing:
+
+```sh
+WORKBENCH_TEST_DATABASE_URL=postgres://postgres@localhost cargo test -p workbench-server
+```
+
+`tests/docker.sh` tries everything above in Docker. GitHub runs both for each pull request.
+
+The pages use the typeface [IBM Plex](https://github.com/IBM/plex), under the license in `static/fonts/LICENSE`.

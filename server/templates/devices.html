@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Devices{% endblock %}
+{% block main %}
+<div class="top">
+<h1>Devices</h1>
+{% if person.manages_any() %}<a href="/devices/new" class="main-button">Register a device</a>{% endif %}
+</div>
+<form method="get" action="/devices" role="search" class="search" data-live="results">
+<div class="field"><label for="q">Search by name, serial number, model, lab or permanent ID</label>
+<input id="q" name="q" type="search" value="{{ search }}" autocomplete="off"></div>
+<button type="submit" class="button">Search</button>
+</form>
+<div id="results" aria-live="polite">
+{% if !devices.is_empty() %}
+<div class="table">
+<table>
+<thead><tr><th scope="col">Device</th><th scope="col">Type</th><th scope="col">Maker and model</th><th scope="col">Lab</th><th scope="col">Registered</th></tr></thead>
+<tbody>
+{% for device in devices %}
+<tr>
+<th scope="row"><a href="/devices/{{ device.code }}">{{ device.details.name }}</a>{% if !device.details.serial.is_empty() %}<div class="mono note">{{ device.details.serial }}</div>{% endif %}</th>
+<td>{{ device.details.kind.label() }}</td>
+<td>{{ device.details.maker }}{% if !device.details.model.is_empty() %}<div class="note">{{ device.details.model }}</div>{% endif %}</td>
+<td>{{ device.lab }}</td>
+<td><time datetime="{{ device.registered_at.to_rfc3339() }}" data-only="date">{{ device.registered_at.format("%-d %B %Y") }}</time></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% if count > most %}<p class="note">These are the first {{ most }} of {{ count }} devices. Search to find the others.</p>{% endif %}
+{% else if search.is_empty() %}
+<p class="panel">No devices yet.{% if person.manages_any() %} Register the first one to give it a permanent ID and a label.{% endif %}</p>
+{% else %}
+<p class="panel">No device matches. Change or clear the search.</p>
+{% endif %}
+</div>
+<p class="note">{{ note }}</p>
+{% endblock %}

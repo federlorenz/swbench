@@ -1,0 +1,37 @@
+# The workbench server and its database. README.md says how to start them.
+name: workbench
+
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: workbench-server
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://workbench:${WORKBENCH_DATABASE_PASSWORD:?Set it in the file .env, as README.md says}@database/workbench
+      WORKBENCH_ADDRESS: ${WORKBENCH_ADDRESS:-http://localhost:8080}
+    ports:
+      # Only this computer can open it. Other people need HTTPS in front of it.
+      - "127.0.0.1:8080:8080"
+
+  database:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: workbench
+      POSTGRES_DB: workbench
+      POSTGRES_PASSWORD: ${WORKBENCH_DATABASE_PASSWORD:?Set it in the file .env, as README.md says}
+    volumes:
+      - records:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "workbench", "--dbname", "workbench", "--host", "127.0.0.1"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  # Every record is in here. `docker compose down --volumes` deletes it.
+  records:

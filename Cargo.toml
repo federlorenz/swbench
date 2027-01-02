@@ -1,8 +1,10 @@
 # SWBench is the app, in `swbench/`. This package, at the root, is the library it
 # is built on, still under the name of the app it began as: datasets, tables,
 # plots, figures and the desktop windows. `cargo run --release` runs SWBench.
+# `records` holds the records the workbench apps share, and `server` is the
+# server that keeps them, with LWBench's pages (see server/README.md).
 [workspace]
-members = ["swbench"]
+members = ["swbench", "records", "server"]
 default-members = [".", "swbench"]
 
 [package]

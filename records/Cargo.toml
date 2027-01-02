@@ -1,0 +1,16 @@
+[package]
+name = "workbench-records"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "The records that the workbench apps share, and the rules they follow"
+authors = ["federlorenz"]
+license = "MIT"
+repository = "https://github.com/federlorenz/swbench"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
