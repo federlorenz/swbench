@@ -1,11 +1,13 @@
 //! Everything the server asks of its database.
+mod calibrations;
 mod people;
 
+pub use calibrations::{day, Certificate, FileOf, StoredCalibration};
 pub use people::{Added, Invitation, Lab, Member, Outcome, PersonChange};
 
 use crate::account::Person;
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{json, Value};
 use sqlx::{postgres::PgPoolOptions, PgConnection, PgPool, Row};
 use std::time::Duration;
@@ -25,15 +27,27 @@ pub struct Device {
     pub code: DeviceCode,
     pub lab_id: Uuid,
     pub lab: String,
+    /// The lab's time zone, or nothing if it has none yet.
+    pub time_zone: String,
     pub details: DeviceDetails,
     pub registered_at: DateTime<Utc>,
     pub registered_by: String,
     pub version: i32,
 }
 
+impl Device {
+    /// Today where the device's lab is.
+    pub fn today(&self) -> NaiveDate {
+        let zone: chrono_tz::Tz = self.time_zone.parse().unwrap_or(chrono_tz::UTC);
+        Utc::now().with_timezone(&zone).date_naive()
+    }
+}
+
 /// One entry of a record's history.
 #[derive(Debug, Clone)]
 pub struct Change {
+    /// What kind of record it changed, such as `device`.
+    pub kind: String,
     pub at: DateTime<Utc>,
     pub person: Option<String>,
     pub why: String,
@@ -59,7 +73,8 @@ pub enum Saved {
     Outdated,
 }
 
-const DEVICE: &str = "SELECT d.code, d.lab_id, l.name AS lab, d.kind, d.name, d.maker, d.model, \
+const DEVICE: &str =
+    "SELECT d.code, d.lab_id, l.name AS lab, l.time_zone, d.kind, d.name, d.maker, d.model, \
      d.serial, d.registered_at, p.name AS registered_by, d.version \
      FROM device d JOIN lab l ON l.id = d.lab_id JOIN person p ON p.id = d.registered_by ";
 
@@ -193,6 +208,15 @@ impl Store {
     /// search looks for its text in the names, makers, models, serial numbers,
     /// labs and permanent IDs, as it is written: no character is special.
     pub async fn devices(&self, search: &str) -> Result<(Vec<Device>, i64)> {
+        self.list(search, MOST_ROWS).await
+    }
+
+    /// Every device, by name.
+    pub async fn all_devices(&self) -> Result<Vec<Device>> {
+        Ok(self.list("", i64::MAX).await?.0)
+    }
+
+    async fn list(&self, search: &str, most: i64) -> Result<(Vec<Device>, i64)> {
         const FITS: &str = "WHERE $1 = '' OR d.code = $2 OR strpos(lower(concat_ws(E'\\n', \
              d.name, d.serial, concat_ws(' ', d.maker, d.model), l.name, d.code)), lower($1)) > 0 ";
         // A permanent ID is found however it is typed.
@@ -200,7 +224,7 @@ impl Store {
             .parse::<DeviceCode>()
             .map(String::from)
             .unwrap_or_default();
-        let all = format!("{DEVICE}{FITS}ORDER BY lower(d.name), lower(l.name) LIMIT {MOST_ROWS}");
+        let all = format!("{DEVICE}{FITS}ORDER BY lower(d.name), lower(l.name) LIMIT {most}");
         let devices = sqlx::query(sqlx::AssertSqlSafe(all))
             .bind(search)
             .bind(&code)
@@ -385,12 +409,15 @@ impl Store {
         }
     }
 
-    /// A record's history, the latest change first.
+    /// A record's history, the latest change first. A device's includes that
+    /// of its calibrations.
     pub async fn history(&self, kind: &str, id: &str) -> Result<Vec<Change>> {
         sqlx::query(
-            "SELECT c.at, p.name AS person, c.why, c.before, c.after \
+            "SELECT c.record_kind, c.at, p.name AS person, c.why, c.before, c.after \
              FROM change c LEFT JOIN person p ON p.id = c.person_id \
-             WHERE c.record_kind = $1 AND c.record_id = $2 ORDER BY c.id DESC",
+             WHERE c.record_kind = $1 AND c.record_id = $2 \
+             OR $1 = 'device' AND c.record_kind = 'calibration' AND c.record_id IN \
+             (SELECT id::text FROM calibration WHERE device_code = $2) ORDER BY c.id DESC",
         )
         .bind(kind)
         .bind(id)
@@ -399,6 +426,7 @@ impl Store {
         .iter()
         .map(|row| {
             Ok(Change {
+                kind: row.try_get("record_kind")?,
                 at: row.try_get("at")?,
                 person: row.try_get("person")?,
                 why: row.try_get("why")?,
@@ -428,6 +456,7 @@ fn device(row: &sqlx::postgres::PgRow) -> Result<Device> {
         code: code.parse()?,
         lab_id: row.try_get("lab_id")?,
         lab: row.try_get("lab")?,
+        time_zone: row.try_get("time_zone")?,
         details: DeviceDetails {
             kind: DeviceKind::from_key(&kind).context("unknown kind of device")?,
             name: row.try_get("name")?,

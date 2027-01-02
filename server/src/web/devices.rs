@@ -1,4 +1,8 @@
-use super::{history::Entry, page, page_again, standing, App, AppError, Page};
+use super::{
+    calibrations::{self, Row},
+    history::Entry,
+    page, page_again, standing, App, AppError, Page,
+};
 use crate::{
     account::Person,
     store::{Device, Lab, Saved, Store, MOST_ROWS},
@@ -25,7 +29,8 @@ struct ListPage {
     person: Person,
     standing: String,
     search: String,
-    devices: Vec<Device>,
+    /// Each device, with a few words on its calibrations.
+    devices: Vec<(Device, String, bool)>,
     count: i64,
     most: i64,
     note: String,
@@ -38,6 +43,16 @@ pub async fn list(
 ) -> Page {
     let search = search.q.trim().to_owned();
     let (devices, count) = app.store.devices(&search).await?;
+    let codes: Vec<&str> = devices.iter().map(|device| device.code.as_str()).collect();
+    let calibrations = app.store.calibrations(Some(&codes)).await?;
+    let rows = calibrations::rows(&devices, calibrations);
+    let devices = devices
+        .into_iter()
+        .map(|device| {
+            let (words, warm) = calibrations::summary(&device, &rows);
+            (device, words, warm)
+        })
+        .collect();
     page(&ListPage {
         standing: standing(&person),
         note: who_changes(&person),
@@ -238,6 +253,9 @@ struct DevicePage {
     person: Person,
     standing: String,
     device: Device,
+    /// Its calibrations that count now or ended last, and the earlier ones.
+    calibrations: Vec<Row>,
+    earlier: Vec<Row>,
     history: Vec<Entry>,
     can_change: bool,
     just_registered: bool,
@@ -251,12 +269,21 @@ pub async fn show(
 ) -> Page {
     let device = find(&app.store, &code).await?;
     let history = app.store.history("device", device.code.as_str()).await?;
+    let calibrations = app
+        .store
+        .calibrations(Some(&[device.code.as_str()]))
+        .await?;
+    let (calibrations, earlier) = calibrations::rows(std::slice::from_ref(&device), calibrations)
+        .into_iter()
+        .partition(|row| row.is_current() || row.needs_attention());
     page(&DevicePage {
+        calibrations,
+        earlier,
         standing: standing(&person),
         can_change: person.manages(device.lab_id),
         person,
         device,
-        history: Entry::all(history, "Registered"),
+        history: Entry::of_device(history),
         just_registered: arrived.new.is_some(),
     })
 }

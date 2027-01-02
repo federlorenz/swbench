@@ -6,6 +6,7 @@
 <div class="top">
 <h1>{{ device.details.name }}</h1>
 <div class="buttons">
+{% if can_change %}<a href="/calibrations?device={{ device.code }}#add" class="button">Add a calibration</a>{% endif %}
 <a href="/devices/{{ device.code }}/label" class="button">Print label</a>
 {% if can_change %}<a href="/devices/{{ device.code }}/edit" class="button">Edit details</a>{% endif %}
 </div>
@@ -15,7 +16,24 @@
 <h2>History</h2>
 {% include "history.html" %}
 </section>
-<section class="panel stack narrow">
+<div class="narrow stack">
+<section class="panel stack">
+<h2>Calibrations</h2>
+{% for row in calibrations %}
+<div class="calibration">
+<div><a href="/calibrations/{{ row.one.id }}"><strong>{{ row.one.rule.corrects.label() }}</strong></a>
+<div class="note{% if row.needs_attention() %} warm-text{% endif %}">{{ row.words() }}</div></div>
+<div class="formula{% if !row.is_current() %} past{% endif %}">{{ row.one.rule.formula() }}</div>
+</div>
+{% endfor %}
+{% if calibrations.is_empty() %}<p>None yet.</p>{% endif %}
+{% if !earlier.is_empty() %}
+<details><summary>Earlier ones ({{ earlier.len() }})</summary>
+<ul class="plain">{% for row in earlier %}<li><a href="/calibrations/{{ row.one.id }}">{{ row.one.rule.corrects.label() }} {{ row.one.rule.formula() }}</a><div class="note">{{ row.words() }}</div></li>{% endfor %}</ul>
+</details>
+{% endif %}
+</section>
+<section class="panel stack">
 <h2>Details</h2>
 <dl>
 <dt>Permanent ID</dt><dd class="mono">{{ device.code }}</dd>
@@ -26,5 +44,6 @@
 <dt>Owned by</dt><dd>{{ device.lab }}</dd>
 </dl>
 </section>
+</div>
 </div>
 {% endblock %}

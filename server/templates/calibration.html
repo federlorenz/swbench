@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}{{ row.one.rule.corrects.label() }} calibration of {{ row.device.details.name }}{% endblock %}
+{% block in_devices %}{% endblock %}
+{% block in_calibrations %} class="here"{% endblock %}
+{% block main %}
+<div class="trail"><a href="/calibrations" class="back">Calibrations</a> <a href="/devices/{{ row.device.code }}" class="back">{{ row.device.details.name }}</a></div>
+<h1>{{ row.one.rule.corrects.label() }} {{ row.one.rule.formula() }}</h1>
+<p>{{ row.device.details.name }}, {{ row.device.lab }}. <strong{% if row.needs_attention() %} class="warm-text"{% endif %}>{{ row.words() }}.</strong></p>
+{% if outdated %}<p class="problem" role="alert">Somebody else changed this calibration after you opened the page, so nothing was saved. <a href="/calibrations/{{ row.one.id }}">Open the page again</a> to see what it holds now.</p>{% endif %}
+<div class="columns">
+<div class="wide stack">
+<section class="panel stack">
+<h2>Details</h2>
+<dl>
+<dt>Valid from</dt><dd>{{ row.valid_from() }}</dd>
+<dt>Lasts</dt><dd>{{ row.one.rule.lasts.label() }}</dd>
+<dt>How it was done</dt><dd>{% if row.one.rule.method.is_empty() %}Not entered{% else %}{{ row.one.rule.method }}{% endif %}</dd>
+<dt>Done by</dt><dd>{% if row.one.rule.done_by.is_empty() %}Not entered{% else %}{{ row.one.rule.done_by }}{% endif %}</dd>
+<dt>Certificate</dt><dd>{% if files.is_empty() %}None{% endif %}{% for file in files %}<div><a href="/certificates/{{ file.id }}">{{ file.name }}</a></div>{% endfor %}</dd>
+</dl>
+</section>
+{% if can_change %}
+<details class="panel"{% if !problems.is_empty() %} open{% endif %}>
+<summary>Correct a mistake, or add a certificate</summary>
+<form method="post" action="/calibrations/{{ row.one.id }}" enctype="multipart/form-data" class="stack" data-effect="effect">
+<p class="note">For a new calibration, add a new one instead. This one then stays for the readings of its time.</p>
+{% include "calibration_fields.html" %}
+{% if !typed.ended_early.is_empty() || row.one.rule.ended_early.is_some() %}
+<div class="field"><label for="ended_early">Ended early on</label>
+<input id="ended_early" name="ended_early" type="date" value="{{ typed.ended_early }}" aria-describedby="ended_early-note"{% if self.problem("ended_early").is_some() %} aria-invalid="true"{% endif %}>
+{% if let Some(problem) = self.problem("ended_early") %}<div id="ended_early-note" class="note problem">{{ problem }}</div>{% else %}<div id="ended_early-note" class="note">Empty it if it did not end early.</div>{% endif %}</div>
+{% endif %}
+<label class="check"><input type="checkbox" name="counts" value="yes"{% if typed.counts %} checked{% endif %}><span>This calibration counts<span class="note">Untick it if it should never have been entered. It stays in the history.</span></span></label>
+{% include "why.html" %}
+<input type="hidden" name="version" value="{{ typed.version }}">
+<div class="buttons"><button type="submit" class="main-button">Save</button></div>
+</form>
+</details>
+{% endif %}
+</div>
+<div class="narrow stack">
+{% if self.can_end() %}
+<section class="panel stack">
+<h2>End it early</h2>
+<p class="note">When a sensor is swapped or damaged, its calibration no longer holds. The device then has none for {{ row.one.rule.corrects.label() }} until you add a new one.</p>
+<form method="post" action="/calibrations/{{ row.one.id }}/end" class="stack">
+<div class="field"><label for="end-on">From</label>
+<input id="end-on" name="on" type="date" value="{{ ending.on }}" required{% if self.ending_problem("ended_early").is_some() %} aria-invalid="true" aria-describedby="end-on-note"{% endif %}>
+{% if let Some(problem) = self.ending_problem("ended_early") %}<div id="end-on-note" class="note problem">{{ problem }}</div>{% endif %}</div>
+<div class="field"><label for="end-why">Why</label>
+<input id="end-why" name="why" value="{{ ending.why }}" maxlength="500" list="end-reasons" autocomplete="off" required{% if self.ending_problem("why").is_some() %} aria-invalid="true" aria-describedby="end-why-note"{% endif %}>
+<datalist id="end-reasons"><option value="Sensor swapped"><option value="Sensor damaged"><option value="Drift found in a check"></datalist>
+{% if let Some(problem) = self.ending_problem("why") %}<div id="end-why-note" class="note problem">{{ problem }}</div>{% endif %}</div>
+<input type="hidden" name="version" value="{{ ending.version }}">
+<div class="buttons"><button type="submit" class="button">End this calibration</button></div>
+</form>
+</section>
+{% endif %}
+<section class="panel stack">
+<h2>History</h2>
+{% include "history.html" %}
+</section>
+</div>
+</div>
+{% endblock %}

@@ -1,0 +1,29 @@
+<div class="field"><label for="corrects">Corrects</label>
+<select id="corrects" name="corrects" required{% if self.problem("corrects").is_some() %} aria-invalid="true" aria-describedby="corrects-note"{% endif %}>
+<option value="">Choose</option>{% for quantity in self.quantities() %}<option value="{{ quantity.key() }}"{% if quantity.key() == typed.corrects %} selected{% endif %}>{{ quantity.label() }}</option>{% endfor %}</select>
+{% if let Some(problem) = self.problem("corrects") %}<div id="corrects-note" class="note problem">{{ problem }}</div>{% endif %}</div>
+<div class="pair">
+<div class="field"><label for="factor">Multiply by</label>
+<input id="factor" name="factor" value="{{ typed.factor }}" inputmode="decimal" autocomplete="off" required{% if self.problem("factor").is_some() %} aria-invalid="true" aria-describedby="factor-note"{% endif %}>
+{% if let Some(problem) = self.problem("factor") %}<div id="factor-note" class="note problem">{{ problem }}</div>{% endif %}</div>
+<div class="field"><label for="offset">Then add</label>
+<input id="offset" name="offset" value="{{ typed.offset }}" autocomplete="off" aria-describedby="offset-note"{% if self.problem("offset").is_some() %} aria-invalid="true"{% endif %}>
+{% if let Some(problem) = self.problem("offset") %}<div id="offset-note" class="note problem">{{ problem }}</div>{% else %}<div id="offset-note" class="note">In the device's own unit.</div>{% endif %}</div>
+</div>
+<div class="pair">
+<div class="field"><label for="valid_from">Valid from</label>
+<input id="valid_from" name="valid_from" type="date" value="{{ typed.valid_from }}" required{% if self.problem("valid_from").is_some() %} aria-invalid="true" aria-describedby="valid_from-note"{% endif %}>
+{% if let Some(problem) = self.problem("valid_from") %}<div id="valid_from-note" class="note problem">{{ problem }}</div>{% endif %}</div>
+<div class="field"><label for="lasts">Lasts</label>
+<div class="amount"><input id="lasts" name="lasts" value="{{ typed.lasts }}" inputmode="numeric" autocomplete="off" aria-describedby="lasts-note"{% if self.problem("lasts").is_some() %} aria-invalid="true"{% endif %}>
+<select name="unit" aria-label="Days or months"><option value="months"{% if typed.unit != "days" %} selected{% endif %}>months</option><option value="days"{% if typed.unit == "days" %} selected{% endif %}>days</option></select></div>
+{% if let Some(problem) = self.problem("lasts") %}<div id="lasts-note" class="note problem">{{ problem }}</div>{% else %}<div id="lasts-note" class="note">Leave it empty to keep it until the next one.</div>{% endif %}</div>
+</div>
+<div class="done" id="effect" aria-live="polite">{{ effect }}</div>
+<div class="field"><label for="method">How it was done</label>
+<input id="method" name="method" value="{{ typed.method }}" maxlength="100" autocomplete="off" placeholder="Such as: compared with a reference gas"></div>
+<div class="field"><label for="done_by">Done by</label>
+<input id="done_by" name="done_by" value="{{ typed.done_by }}" maxlength="100" autocomplete="off"></div>
+<div class="field"><label for="certificate">Certificate</label>
+<input id="certificate" name="certificate" type="file" accept="application/pdf,image/jpeg,image/png" aria-describedby="certificate-note"{% if self.problem("certificate").is_some() %} aria-invalid="true"{% endif %}>
+{% if let Some(problem) = self.problem("certificate") %}<div id="certificate-note" class="note problem">{{ problem }}</div>{% else %}<div id="certificate-note" class="note">A PDF or a picture, at most 10 MB. You can add it later.</div>{% endif %}</div>

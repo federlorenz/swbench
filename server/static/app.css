@@ -56,6 +56,7 @@ main.alone{max-width:520px;margin:0 auto;padding-top:64px}
 .search .field{flex:1 1 260px}
 .search label{font-size:13px;color:var(--soft)}
 .done{padding:14px 16px;border-radius:8px;background:var(--tint);color:var(--tint-ink)}
+.done:empty{display:none}
 .done strong{font-weight:600}
 
 .part{flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:12px}
@@ -64,6 +65,23 @@ main.alone{max-width:520px;margin:0 auto;padding-top:64px}
 .spread{gap:36px 28px}
 .chip{display:inline-block;margin-left:6px;padding:0 10px;border-radius:99px;background:#E9EDEB;color:#33413B;font-size:13px;font-weight:500;line-height:22px;white-space:nowrap}
 .chip.warm{background:#FBE3CF;color:#8A3B00}
+.chip.flush{margin:0;white-space:normal}
+.warm-text{color:#8A3B00}
+.lists{flex:3 1 460px;min-width:0;display:flex;flex-direction:column;gap:12px}
+.lists h2:not(:first-child){margin-top:16px}
+.beside{flex:1 1 320px;min-width:0;gap:16px;scroll-margin-top:16px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.amount{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+.amount input,.amount select{padding:0 8px}
+.field input[type=file]{padding:9px 12px}
+.names{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:8px 24px}
+.plain{margin:10px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px}
+.calibration{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.formula{font-weight:600;text-align:right}
+.past{color:var(--soft);font-weight:400}
+.trail{display:flex;flex-wrap:wrap;gap:4px 16px}
+summary{min-height:24px;font-weight:600;color:var(--accent);cursor:pointer}
+details.panel[open]>summary{margin-bottom:16px}
 fieldset{min-width:0;margin:0;padding:0;border:0;display:flex;flex-direction:column;gap:12px}
 legend{padding:0 0 12px;font-weight:600}
 .checks{display:flex;flex-direction:column;gap:12px}
@@ -75,7 +93,7 @@ legend{padding:0 0 12px;font-weight:600}
 table{width:100%;min-width:720px;border-collapse:collapse}
 table.small{min-width:300px}
 .whole{white-space:nowrap}
-th,td{padding:13px 16px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+th,td{padding:13px 16px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:break-word}
 thead th{font-weight:500;font-size:13px;color:var(--soft);background:#FAFBFB;white-space:nowrap}
 tbody th{font-weight:600}
 tbody tr:last-child>*{border-bottom:0}
@@ -105,11 +123,22 @@ dd.mono{align-self:center}
 
 @media (max-width:780px){
 .menu{flex-direction:row;flex-wrap:wrap;align-items:center;padding:12px 16px;border-right:0;border-bottom:1px solid var(--line)}
-.menu .brand{padding:0 12px 0 0}
-.who{margin:0 0 0 auto;padding:0;text-align:right}
+.menu .brand{flex:1 0 100%;padding:0}
+.menu a{padding:11px 10px}
+.who{flex:1 0 100%;display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;margin:0;padding:0 12px 0 0}
 main{padding:20px 16px}
 main.alone{padding-top:24px}
 .panel{padding:18px}
+}
+@media (max-width:620px){
+/* Each row becomes a block, with the head of its column before each value. */
+.stacked,.stacked tbody,.stacked tr,.stacked th,.stacked td{display:block;min-width:0}
+.stacked thead{display:none}
+.stacked tr{padding:12px 16px;border-bottom:1px solid var(--line)}
+.stacked tr:last-child{border-bottom:0}
+.stacked th,.stacked td{padding:3px 0;border:0}
+.stacked td{display:flex;gap:12px}
+.stacked td::before{content:attr(data-head);flex:0 0 92px;color:var(--soft)}
 }
 @media print{
 @page{margin:5mm}
