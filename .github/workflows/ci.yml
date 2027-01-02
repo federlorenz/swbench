@@ -59,3 +59,28 @@ jobs:
           name: render-diffs-${{ matrix.os }}
           path: target/render-diffs
           if-no-files-found: ignore
+
+  # The workbench server: its pages against a real database, then the Docker
+  # image with its database, from first setup to a restored backup.
+  server:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 2s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Pages and records
+        run: cargo test --locked -p workbench-server -p workbench-records
+        env:
+          WORKBENCH_TEST_DATABASE_URL: postgres://postgres@localhost
+      - name: Docker
+        run: server/tests/docker.sh

@@ -1,0 +1,17 @@
+{% extends "plain.html" %}
+{% block title %}Label for {{ device.details.name }}{% endblock %}
+{% block body %}
+<main class="alone label-page"{% if print %} data-print{% endif %}>
+<a href="/devices/{{ device.code }}" class="back">{{ device.details.name }}</a>
+<h1>Label</h1>
+<div class="label printed">
+<svg role="img" aria-label="QR code with the permanent ID {{ device.code }}" viewBox="0 0 {{ qr.side }} {{ qr.side }}"><path d="{{ qr.path }}"></path></svg>
+<div class="label-text"><div class="label-name">{{ device.details.name }}</div>
+{% if !device.details.serial.is_empty() %}<div class="mono">{{ device.details.serial }}</div>{% endif %}
+<div>{{ device.lab }}</div>
+<div class="mono">{{ device.code }}</div></div>
+</div>
+<div class="buttons"><button type="button" class="main-button" data-print-now>Print</button></div>
+<p class="note">The label is 70 by 32 mm. Print it at 100% size.</p>
+</main>
+{% endblock %}

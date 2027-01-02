@@ -1,0 +1,15 @@
+# What the server's image needs from the repository. Everything else stays out
+# of it, a file with passwords included.
+*
+!Cargo.toml
+!Cargo.lock
+!records
+!server
+server/.env
+# Cargo reads the whole workspace, so it needs these too.
+!src
+!examples
+!assets
+!help
+!schemas
+!swbench

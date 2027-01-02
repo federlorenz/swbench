@@ -7,3 +7,4 @@
 /sensor-plot-data.csv
 /sensor-coverage.csv
 /proposed-schemas.toml
+/server/.env

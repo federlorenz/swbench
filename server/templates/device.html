@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{{ device.details.name }}{% endblock %}
+{% block main %}
+<a href="/devices" class="back">All devices</a>
+{% if just_registered %}<p class="done" role="status"><strong>{{ device.details.name }} is registered.</strong> Its permanent ID is {{ device.code }}.</p>{% endif %}
+<div class="top">
+<h1>{{ device.details.name }}</h1>
+<div class="buttons">
+<a href="/devices/{{ device.code }}/label" class="button">Print label</a>
+{% if can_change %}<a href="/devices/{{ device.code }}/edit" class="button">Edit details</a>{% endif %}
+</div>
+</div>
+<div class="columns">
+<section class="panel stack wide">
+<h2>History</h2>
+<ol class="history">
+{% for entry in history %}
+<li>
+<div class="note"><time datetime="{{ entry.at.to_rfc3339() }}">{{ entry.at.format("%-d %B %Y, %H:%M UTC") }}</time>, {{ entry.who }}</div>
+{% for line in entry.what %}<div>{{ line }}</div>{% endfor %}
+{% if !entry.why.is_empty() %}<div class="note">Reason: {{ entry.why }}</div>{% endif %}
+</li>
+{% endfor %}
+</ol>
+</section>
+<section class="panel stack narrow">
+<h2>Details</h2>
+<dl>
+<dt>Permanent ID</dt><dd class="mono">{{ device.code }}</dd>
+<dt>Type</dt><dd>{{ device.details.kind.label() }}</dd>
+<dt>Maker</dt><dd>{% if device.details.maker.is_empty() %}Not entered{% else %}{{ device.details.maker }}{% endif %}</dd>
+<dt>Model</dt><dd>{% if device.details.model.is_empty() %}Not entered{% else %}{{ device.details.model }}{% endif %}</dd>
+<dt>Serial number</dt><dd>{% if device.details.serial.is_empty() %}Not entered{% else %}<span class="mono">{{ device.details.serial }}</span>{% endif %}</dd>
+<dt>Owned by</dt><dd>{{ device.lab }}</dd>
+</dl>
+</section>
+</div>
+{% endblock %}

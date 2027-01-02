@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}{% if device.is_some() %}Edit details{% else %}Register a device{% endif %}{% endblock %}
+{% macro problem_note(field) %}{% if let Some(problem) = self.problem(field) %}<div id="{{ field }}-note" class="note problem">{{ problem }}</div>{% endif %}{% endmacro %}
+{% macro state(field) %}{% if self.problem(field).is_some() %} aria-describedby="{{ field }}-note" aria-invalid="true"{% endif %}{% endmacro %}
+{% block main %}
+{% if let Some(device) = device %}
+<a href="/devices/{{ device.code }}" class="back">{{ device.details.name }}</a>
+<h1>Edit details</h1>
+{% else %}
+<a href="/devices" class="back">All devices</a>
+<h1>Register a device</h1>
+{% endif %}
+<div class="columns">
+<form method="post" action="{% if let Some(device) = device %}/devices/{{ device.code }}{% else %}/devices{% endif %}" class="panel stack wide" data-label>
+{% if outdated %}{% if let Some(device) = device %}<p class="problem" role="alert">Somebody else changed this device after you opened the form, so nothing was saved. <a href="/devices/{{ device.code }}/edit">Open the form again</a> to see what it holds now.</p>{% endif %}{% endif %}
+<div class="grid">
+<div class="field"><label for="kind">Type</label>
+<select id="kind" name="kind">{% for kind in self.kinds() %}<option value="{{ kind.key() }}"{% if kind.key() == typed.kind %} selected{% endif %}>{{ kind.label() }}</option>{% endfor %}</select></div>
+<div class="field"><label for="name">Name on the label</label>
+<input id="name" name="name" value="{{ typed.name }}" maxlength="100" autocomplete="off" required aria-describedby="name-note"{% if self.problem("name").is_some() %} aria-invalid="true"{% endif %}>
+{% if let Some(problem) = self.problem("name") %}<div id="name-note" class="note problem">{{ problem }}</div>{% else %}<div id="name-note" class="note">This can change later.</div>{% endif %}</div>
+<div class="field"><label for="maker">Maker</label>
+<input id="maker" name="maker" value="{{ typed.maker }}" maxlength="100" autocomplete="off"{% call state("maker") %}{% endcall %}>{% call problem_note("maker") %}{% endcall %}</div>
+<div class="field"><label for="model">Model</label>
+<input id="model" name="model" value="{{ typed.model }}" maxlength="100" autocomplete="off"{% call state("model") %}{% endcall %}>{% call problem_note("model") %}{% endcall %}</div>
+<div class="field"><label for="serial">Serial number</label>
+<input id="serial" name="serial" value="{{ typed.serial }}" maxlength="100" autocomplete="off" spellcheck="false"{% call state("serial") %}{% endcall %}>{% call problem_note("serial") %}{% endcall %}</div>
+{% if device.is_none() %}
+<div class="field"><label for="lab">Owned by</label>
+<select id="lab" name="lab">{% for lab in labs %}<option value="{{ lab.id }}"{% if self.is_chosen(lab) %} selected{% endif %}>{{ lab.name }}</option>{% endfor %}</select></div>
+{% endif %}
+</div>
+{% if device.is_some() %}
+<div class="field"><label for="why">Reason for the change</label>
+<input id="why" name="why" value="{{ typed.why }}" maxlength="500" autocomplete="off" required aria-describedby="why-note"{% if self.problem("why").is_some() %} aria-invalid="true"{% endif %}>
+{% if let Some(problem) = self.problem("why") %}<div id="why-note" class="note problem">{{ problem }}</div>{% else %}<div id="why-note" class="note">It is kept in the device's history.</div>{% endif %}</div>
+<input type="hidden" name="version" value="{{ typed.version }}">
+<div class="buttons"><button type="submit" class="main-button">Save</button></div>
+{% else %}
+<div class="buttons"><button type="submit" name="then" value="print" class="main-button">Save and print label</button>
+<button type="submit" name="then" value="show" class="button">Save without printing</button></div>
+{% endif %}
+</form>
+<section class="panel stack narrow">
+<h2>Label</h2>
+<div class="label">
+{% if device.is_none() %}<div class="qr-later">The code is made when you save.</div>{% else %}<div class="qr-later">The code stays the same.</div>{% endif %}
+<div class="label-text"><div class="label-name" data-show="name">{{ typed.name }}</div>
+<div class="mono" data-show="serial">{{ typed.serial }}</div>
+<div data-show="lab">{% if let Some(device) = device %}{{ device.lab }}{% endif %}</div></div>
+</div>
+<p class="note">The code holds the device's permanent ID, not its name. You can rename the device later and keep the same label.</p>
+</section>
+</div>
+{% endblock %}
