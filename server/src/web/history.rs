@@ -19,6 +19,36 @@ impl Entry {
             .collect()
     }
 
+    /// The history of a device, which includes that of its calibrations.
+    pub fn of_device(changes: Vec<Change>) -> Vec<Self> {
+        changes
+            .into_iter()
+            .map(|change| {
+                if change.kind != "calibration" {
+                    return Self::of(change, "Registered");
+                }
+                let text = |field: &str| {
+                    let value = change.after.as_ref().and_then(|after| after.get(field));
+                    value.and_then(Value::as_str).unwrap_or_default().to_owned()
+                };
+                let corrects = text("Corrects");
+                let made = format!(
+                    "Calibrated: {corrects} {}, valid from {}",
+                    text("Correction"),
+                    text("Valid from")
+                );
+                let is_new = change.before.is_none();
+                let mut entry = Self::of(change, &made);
+                if !is_new {
+                    for line in &mut entry.what {
+                        *line = format!("Calibration of {corrects}: {line}");
+                    }
+                }
+                entry
+            })
+            .collect()
+    }
+
     fn of(change: Change, made: &str) -> Self {
         let what = match (&change.before, &change.after) {
             (Some(before), Some(after)) => differences(before, after),
@@ -44,7 +74,7 @@ impl Entry {
 
 /// The order of the fields on the forms, which the database does not keep.
 /// Others follow, by name.
-const ORDER: [&str; 10] = [
+const ORDER: &[&str] = &[
     "Name",
     "Email",
     "Administrator",
@@ -55,6 +85,15 @@ const ORDER: [&str; 10] = [
     "Maker",
     "Model",
     "Serial number",
+    "Corrects",
+    "Correction",
+    "Valid from",
+    "Lasts",
+    "Ended early",
+    "Counts",
+    "How it was done",
+    "Done by",
+    "Certificates",
 ];
 
 fn differences(before: &Value, after: &Value) -> Vec<String> {

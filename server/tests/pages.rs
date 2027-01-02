@@ -412,7 +412,7 @@ fn no_page_opens_without_an_account() {
         let code = server
             .register(&mut admin, "Lab A", "Logger 014", "1")
             .await;
-        let paths = ["/", "/devices", "/devices/new"]
+        let paths = ["/", "/devices", "/devices/new", "/calibrations", "/setup"]
             .map(String::from)
             .into_iter()
             .chain([
@@ -1251,5 +1251,501 @@ fn a_browser_asks_whether_its_copy_of_the_styles_is_current() {
         );
         let older = ask(Some("\"older\"".to_owned())).await.unwrap();
         assert_eq!(older.status(), StatusCode::OK);
+    });
+}
+
+/// A file as a browser sends it.
+type Upload<'a> = Option<(&'a str, &'a [u8])>;
+
+const PDF: &[u8] = b"%PDF-1.4 a made-up certificate";
+
+fn ago(days: i64) -> String {
+    (chrono::Utc::now().date_naive() - chrono::Duration::days(days)).to_string()
+}
+
+impl Server {
+    async fn send_file(
+        &self,
+        by: &mut Browser,
+        path: &str,
+        form: &[(&str, &str)],
+        file: Upload<'_>,
+    ) -> Answer {
+        let mut body = Vec::new();
+        for (name, value) in form {
+            let part = format!(
+                "--edge\r\ncontent-disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            );
+            body.extend(part.as_bytes());
+        }
+        let (name, bytes) = file.unwrap_or(("", b""));
+        let part = format!(
+            "--edge\r\ncontent-disposition: form-data; name=\"certificate\"; filename=\"{name}\"\r\n\
+             content-type: application/octet-stream\r\n\r\n"
+        );
+        body.extend(part.as_bytes());
+        body.extend(bytes);
+        body.extend(b"\r\n--edge--\r\n");
+        let request = Request::post(path)
+            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=edge")
+            .header("sec-fetch-site", "same-origin")
+            .body(Body::from(body))
+            .unwrap();
+        self.send(by, request).await
+    }
+
+    /// Adds a calibration and returns its page's path.
+    async fn calibrate(&self, by: &mut Browser, form: &[(&str, &str)], file: Upload<'_>) -> String {
+        let answer = self.send_file(by, "/calibrations", form, file).await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.text);
+        let id = answer.to.strip_prefix("/calibrations?added=").unwrap();
+        assert_eq!(self.get(by, &answer.to).await.status, StatusCode::OK);
+        format!("/calibrations/{id}")
+    }
+}
+
+fn calibration<'a>(
+    device: &'a str,
+    corrects: &'a str,
+    factor: &'a str,
+    from: &'a str,
+) -> Vec<(&'a str, &'a str)> {
+    vec![
+        ("device", device),
+        ("corrects", corrects),
+        ("factor", factor),
+        ("offset", "0"),
+        ("valid_from", from),
+        ("lasts", "12"),
+        ("unit", "months"),
+        ("method", "Compared with a reference"),
+        ("done_by", "Ada"),
+    ]
+}
+
+/// The form with some of its fields changed or added.
+fn with<'a>(
+    form: &[(&'a str, &'a str)],
+    changes: &[(&'a str, &'a str)],
+) -> Vec<(&'a str, &'a str)> {
+    let mut form: Vec<_> = form
+        .iter()
+        .filter(|(name, _)| changes.iter().all(|(other, _)| other != name))
+        .copied()
+        .collect();
+    form.extend(changes);
+    form
+}
+
+#[test]
+fn a_calibration_is_added_with_its_certificate() {
+    with_server(HTTP, |server| async move {
+        let mut admin = server.set_up().await;
+        let code = server
+            .register(&mut admin, "Lab A", "Logger 014", "1")
+            .await;
+        assert!(server
+            .get(&mut admin, "/devices")
+            .await
+            .text
+            .contains("None yet"));
+        assert!(server
+            .get(&mut admin, "/calibrations")
+            .await
+            .text
+            .contains("Never calibrated"));
+
+        // A comma for the decimals, as people in half of Europe type it, and
+        // the zero at the end, which says how well the factor is known.
+        let from = ago(10);
+        let form = with(
+            &calibration(&code, "pm2_5", "0,90", &from),
+            &[("offset", "-2")],
+        );
+        let path = server
+            .calibrate(&mut admin, &form, Some(("Zertifikat \"ä\"; x.pdf", PDF)))
+            .await;
+        let page = server.get(&mut admin, &path).await.text;
+        for text in [
+            "× 0.90 − 2",
+            "12 months",
+            "Compared with a reference",
+            "Ada",
+        ] {
+            assert!(page.contains(text), "the page has no {text}");
+        }
+        let list = server.get(&mut admin, "/calibrations").await.text;
+        assert!(list.contains("× 0.90 − 2") && !list.contains("Never calibrated"));
+        assert!(server
+            .get(&mut admin, "/devices")
+            .await
+            .text
+            .contains("PM2.5 in force"));
+        let device = server
+            .get(&mut admin, &format!("/devices/{code}"))
+            .await
+            .text;
+        assert!(device.contains("Calibrated: PM2.5 × 0.90 − 2, valid from"));
+
+        // The file comes back as it was, to be saved and not opened in place.
+        let file = page
+            .split("/certificates/")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        let mut request = Request::get(format!("/certificates/{file}"));
+        request = request.header(header::COOKIE, admin.0.clone().unwrap());
+        let response = server
+            .router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/pdf");
+        let named = response.headers()[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            named.starts_with("attachment; filename*=UTF-8''Zertifikat"),
+            "{named}"
+        );
+        assert_eq!(
+            response.into_body().collect().await.unwrap().to_bytes(),
+            PDF
+        );
+        let stranger = server
+            .get(&mut Browser::default(), &format!("/certificates/{file}"))
+            .await;
+        assert_eq!(stranger.to, "/sign-in");
+    });
+}
+
+#[test]
+fn a_form_that_cannot_be_right_is_sent_back() {
+    with_server(HTTP, |server| async move {
+        let mut admin = server.set_up().await;
+        let code = server
+            .register(&mut admin, "Lab A", "Logger 014", "1")
+            .await;
+        let today = ago(0);
+        let good = calibration(&code, "co", "0.98", &today);
+        let far = ago(-30);
+        for (change, message) in [
+            (("device", ""), "Choose a device."),
+            (("corrects", ""), "Choose what it corrects."),
+            (("factor", "abc"), "Enter a number, such as 0.98."),
+            (("factor", "0"), "Enter a number above 0"),
+            (("valid_from", &far), "This day is in the future."),
+            (("valid_from", "soon"), "Enter a day."),
+            (("lasts", "1.5"), "Enter a whole number"),
+            (("lasts", "0"), "Enter at most 10 years"),
+        ] {
+            let answer = server
+                .send_file(&mut admin, "/calibrations", &with(&good, &[change]), None)
+                .await;
+            assert_eq!(
+                answer.status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{change:?}"
+            );
+            assert!(
+                answer.text.contains(message),
+                "{change:?} says no {message}"
+            );
+        }
+        // What is no certificate, whatever it is called, and one that is too big.
+        let page = server
+            .send_file(
+                &mut admin,
+                "/calibrations",
+                &good,
+                Some(("a.pdf", b"<script>")),
+            )
+            .await;
+        assert!(page.text.contains("Use a PDF, or a JPEG or PNG picture."));
+        let big = [PDF, &vec![0; 10 * 1024 * 1024]].concat();
+        let page = server
+            .send_file(&mut admin, "/calibrations", &good, Some(("a.pdf", &big)))
+            .await;
+        assert!(page.text.contains("Use a file of at most 10 MB."));
+        let huge = vec![0; 13 * 1024 * 1024];
+        let page = server
+            .send_file(&mut admin, "/calibrations", &good, Some(("a.pdf", &huge)))
+            .await;
+        assert!(page.text.contains("The certificate is too large."));
+        // A page that is shown again has lost the file, and says so.
+        let bad = with(&good, &[("factor", "")]);
+        let page = server
+            .send_file(&mut admin, "/calibrations", &bad, Some(("a.pdf", PDF)))
+            .await;
+        assert!(page.text.contains("Choose the certificate again."));
+        let none: i64 = sqlx::query_scalar("SELECT count(*) FROM calibration")
+            .fetch_one(&server.pool)
+            .await
+            .unwrap();
+        assert_eq!(none, 0);
+
+        let words = |form: &str| {
+            let server = &server;
+            let mut admin = admin.clone();
+            let path = format!("/calibrations/effect?{form}");
+            async move { server.get(&mut admin, &path).await.text }
+        };
+        assert_eq!(
+            words("factor=0,98&offset=1&valid_from=2026-04-09&lasts=12&unit=months").await,
+            "Ends 9 April 2027. You get a warning from 10 March 2027. A reading of 100 becomes 99."
+        );
+        assert_eq!(
+            words("factor=&offset=&valid_from=2026-04-09&lasts=&unit=days").await,
+            "Stays in force until the next one. No warning."
+        );
+    });
+}
+
+#[test]
+fn a_new_calibration_stands_beside_the_old_one() {
+    with_server(HTTP, |server| async move {
+        let mut admin = server.set_up().await;
+        let code = server
+            .register(&mut admin, "Lab A", "Logger 014", "1")
+            .await;
+        let (old, new, long_ago) = (ago(40), ago(5), ago(400));
+        let first = server
+            .calibrate(&mut admin, &calibration(&code, "pm2_5", "0.82", &old), None)
+            .await;
+        server
+            .calibrate(&mut admin, &calibration(&code, "pm2_5", "0.90", &new), None)
+            .await;
+        let replaced = server.get(&mut admin, &first).await.text;
+        assert!(replaced.contains("Replaced") && !replaced.contains("End it early"));
+        let list = server.get(&mut admin, "/calibrations").await.text;
+        assert!(list.contains("× 0.90") && !list.contains("× 0.82"));
+        let device = server
+            .get(&mut admin, &format!("/devices/{code}"))
+            .await
+            .text;
+        assert!(device.contains("Earlier ones (1)"));
+
+        // Two from one day would leave it open which one counts.
+        let again = server
+            .send_file(
+                &mut admin,
+                "/calibrations",
+                &calibration(&code, "pm2_5", "0.91", &new),
+                None,
+            )
+            .await;
+        assert!(again
+            .text
+            .contains("This device already has a calibration of PM2.5 from this day."));
+        server
+            .calibrate(&mut admin, &calibration(&code, "co", "1.04", &new), None)
+            .await;
+
+        // One that ran out asks for attention, and so does one that soon will.
+        let other = server.register(&mut admin, "Lab A", "Lascar 23", "2").await;
+        server
+            .calibrate(
+                &mut admin,
+                &calibration(&other, "co", "0.97", &long_ago),
+                None,
+            )
+            .await;
+        let third = server.register(&mut admin, "Lab A", "Lascar 24", "3").await;
+        let soon = with(
+            &calibration(&third, "co", "0.99", &new),
+            &[("lasts", "6"), ("unit", "days")],
+        );
+        server.calibrate(&mut admin, &soon, None).await;
+        let devices = server.get(&mut admin, "/devices").await.text;
+        for text in ["CO ended", "CO ends soon", "in force"] {
+            assert!(devices.contains(text), "the list has no {text}");
+        }
+        let list = server.get(&mut admin, "/calibrations").await.text;
+        assert!(list.contains(", in 1 day<"));
+        assert!(list.find("Ended ").unwrap() < list.find(", in 1 day").unwrap());
+    });
+}
+
+#[test]
+fn a_calibration_ends_early_and_mistakes_are_corrected() {
+    with_server(HTTP, |server| async move {
+        let mut admin = server.set_up().await;
+        let code = server
+            .register(&mut admin, "Lab A", "Logger 041", "1")
+            .await;
+        let (from, swapped, before, next) = (ago(30), ago(3), ago(31), ago(1));
+        let form = calibration(&code, "co", "1.02", &from);
+        let path = server.calibrate(&mut admin, &form, None).await;
+        let end = format!("{path}/end");
+
+        let early = server
+            .post(
+                &mut admin,
+                &end,
+                &[("on", &before), ("why", "x"), ("version", "1")],
+            )
+            .await;
+        assert!(early
+            .text
+            .contains("This day is before the calibration starts."));
+        let silent = server
+            .post(
+                &mut admin,
+                &end,
+                &[("on", &swapped), ("why", ""), ("version", "1")],
+            )
+            .await;
+        assert!(silent.text.contains("Say why"));
+        let done = server
+            .post(
+                &mut admin,
+                &end,
+                &[
+                    ("on", &swapped),
+                    ("why", "Sensor swapped"),
+                    ("version", "1"),
+                ],
+            )
+            .await;
+        assert_eq!(done.to, path);
+        let list = server.get(&mut admin, "/calibrations").await.text;
+        assert!(list.contains(": Sensor swapped"), "{list}");
+
+        // Somebody who had the page open from before overwrites nothing.
+        let late = with(
+            &form,
+            &[("version", "1"), ("counts", "yes"), ("why", "Late")],
+        );
+        let answer = server.send_file(&mut admin, &path, &late, None).await;
+        assert!(answer
+            .text
+            .contains("Somebody else changed this calibration"));
+
+        // A typing mistake is corrected, with the certificate that came late.
+        let fix = with(
+            &form,
+            &[
+                ("version", "2"),
+                ("counts", "yes"),
+                ("why", "Typing mistake"),
+                ("factor", "1.20"),
+                ("ended_early", &swapped),
+            ],
+        );
+        let answer = server
+            .send_file(&mut admin, &path, &fix, Some(("late.pdf", PDF)))
+            .await;
+        assert_eq!(answer.to, path, "{}", answer.text);
+        let page = server.get(&mut admin, &path).await.text;
+        for text in [
+            "Correction changed from × 1.02 to × 1.20",
+            "Certificates changed from nothing to late.pdf",
+            "Reason: Typing mistake",
+            ": Sensor swapped",
+        ] {
+            assert!(page.contains(text), "the page has no: {text}");
+        }
+        let device = server
+            .get(&mut admin, &format!("/devices/{code}"))
+            .await
+            .text;
+        assert!(device.contains("Calibration of CO: Correction changed from"));
+
+        // One that should not be there stops counting, and makes room for the
+        // right one of the same day.
+        let wrong = server
+            .calibrate(&mut admin, &calibration(&code, "co", "9", &next), None)
+            .await;
+        let off = with(
+            &calibration(&code, "co", "9", &next),
+            &[("version", "1"), ("why", "Wrong device")],
+        );
+        assert_eq!(
+            server.send_file(&mut admin, &wrong, &off, None).await.to,
+            wrong
+        );
+        assert!(server
+            .get(&mut admin, &wrong)
+            .await
+            .text
+            .contains("Entered by mistake"));
+        server
+            .calibrate(&mut admin, &calibration(&code, "co", "1.1", &next), None)
+            .await;
+        for statement in [
+            "DELETE FROM calibration",
+            "DELETE FROM certificate",
+            "UPDATE certificate SET name = 'x'",
+        ] {
+            assert!(server.pool.execute(statement).await.is_err(), "{statement}");
+        }
+    });
+}
+
+#[test]
+fn only_managers_of_its_lab_calibrate_a_device() {
+    with_server(HTTP, |server| async move {
+        let mut admin = server.set_up().await;
+        let mut manager = server
+            .person("manager@example.org", "Lab A", "lab_manager")
+            .await;
+        let mut member = server.person("member@example.org", "Lab A", "member").await;
+        let ours = server
+            .register(&mut admin, "Lab A", "Logger 014", "1")
+            .await;
+        let theirs = server.register(&mut admin, "Lab B", "UPAS 07", "2").await;
+        let day = ago(1);
+        let path = server
+            .calibrate(
+                &mut admin,
+                &calibration(&theirs, "pm2_5", "1.01", &day),
+                None,
+            )
+            .await;
+        server
+            .calibrate(
+                &mut manager,
+                &calibration(&ours, "pm2_5", "0.9", &day),
+                None,
+            )
+            .await;
+
+        let change = with(
+            &calibration(&theirs, "pm2_5", "2", &day),
+            &[("version", "1"), ("counts", "yes"), ("why", "x")],
+        );
+        for browser in [&mut manager, &mut member] {
+            let list = server.get(browser, "/calibrations").await.text;
+            assert!(list.contains("× 1.01") && list.contains("× 0.9"));
+            let page = server.get(browser, &path).await.text;
+            assert!(!page.contains("End it early") && !page.contains("Correct a mistake"));
+            let form = calibration(&theirs, "co", "1", &day);
+            for (path, form) in [("/calibrations", &form), (&path, &change)] {
+                let answer = server.send_file(browser, path, form, None).await;
+                assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
+            }
+            let end = [("on", day.as_str()), ("why", "x"), ("version", "1")];
+            let answer = server.post(browser, &format!("{path}/end"), &end).await;
+            assert_eq!(answer.status, StatusCode::FORBIDDEN);
+        }
+        let form = calibration(&ours, "co", "1", &day);
+        let answer = server
+            .send_file(&mut member, "/calibrations", &form, None)
+            .await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN);
+        assert!(!server
+            .get(&mut member, "/calibrations")
+            .await
+            .text
+            .contains("Add a calibration"));
+        let list = server
+            .get(&mut manager, &format!("/calibrations?device={theirs}"))
+            .await
+            .text;
+        assert!(!list.contains(&format!("value=\"{theirs}\"")));
     });
 }

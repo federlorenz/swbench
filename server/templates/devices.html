@@ -14,15 +14,15 @@
 {% if !devices.is_empty() %}
 <div class="table">
 <table>
-<thead><tr><th scope="col">Device</th><th scope="col">Type</th><th scope="col">Maker and model</th><th scope="col">Lab</th><th scope="col">Registered</th></tr></thead>
+<thead><tr><th scope="col">Device</th><th scope="col">Type</th><th scope="col">Maker and model</th><th scope="col">Lab</th><th scope="col">Calibration</th></tr></thead>
 <tbody>
-{% for device in devices %}
+{% for (device, calibration, warm) in devices %}
 <tr>
 <th scope="row"><a href="/devices/{{ device.code }}">{{ device.details.name }}</a>{% if !device.details.serial.is_empty() %}<div class="mono note">{{ device.details.serial }}</div>{% endif %}</th>
 <td>{{ device.details.kind.label() }}</td>
 <td>{{ device.details.maker }}{% if !device.details.model.is_empty() %}<div class="note">{{ device.details.model }}</div>{% endif %}</td>
 <td>{{ device.lab }}</td>
-<td><time datetime="{{ device.registered_at.to_rfc3339() }}" data-only="date">{{ device.registered_at.format("%-d %B %Y") }}</time></td>
+<td>{% if *warm %}<span class="chip warm flush">{{ calibration }}</span>{% else %}{{ calibration }}{% endif %}</td>
 </tr>
 {% endfor %}
 </tbody>

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Calibrations{% endblock %}
+{% block in_devices %}{% endblock %}
+{% block in_calibrations %} class="here"{% endblock %}
+{% macro device_cell(row) %}<th scope="row"><a href="/devices/{{ row.device.code }}">{{ row.device.details.name }}</a><div class="note">{{ row.device.lab }}</div></th>{% endmacro %}
+{% block main %}
+<h1>Calibrations</h1>
+{% if let Some(row) = added %}<p class="done" role="status"><strong>Saved for {{ row.device.details.name }}.</strong> {{ row.one.rule.corrects.label() }} {{ row.one.rule.formula() }}. {{ row.words() }}.</p>{% endif %}
+<div class="columns spread">
+<div class="lists">
+<h2>Need attention</h2>
+{% if attention.is_empty() %}<p class="panel">Nothing has ended, and nothing ends soon.</p>{% else %}
+<div class="table">
+<table class="small stacked">
+<thead><tr><th scope="col">Device</th><th scope="col">Corrects</th><th scope="col">What is wrong</th><th scope="col">Correction</th></tr></thead>
+<tbody>{% for row in attention %}
+<tr>{% call device_cell(row) %}{% endcall %}<td data-head="Corrects">{{ row.one.rule.corrects.label() }}</td><td data-head="Problem"><a href="/calibrations/{{ row.one.id }}" class="warm-text"><strong>{{ row.words() }}</strong></a></td><td class="whole" data-head="Correction">{{ row.one.rule.formula() }}</td></tr>
+{% endfor %}</tbody>
+</table>
+</div>
+{% endif %}
+<h2>In force</h2>
+{% if good.is_empty() %}<p class="panel">No other calibration is in force.</p>{% else %}
+<div class="table">
+<table class="small stacked">
+<thead><tr><th scope="col">Device</th><th scope="col">Corrects</th><th scope="col">Correction</th><th scope="col">Valid from</th><th scope="col">Until</th></tr></thead>
+<tbody>{% for row in good %}
+<tr>{% call device_cell(row) %}{% endcall %}<td data-head="Corrects">{{ row.one.rule.corrects.label() }}</td><td class="whole" data-head="Correction"><a href="/calibrations/{{ row.one.id }}">{{ row.one.rule.formula() }}</a></td><td data-head="Valid from">{{ row.valid_from() }}</td><td data-head="Until">{{ row.until() }}</td></tr>
+{% endfor %}</tbody>
+</table>
+</div>
+{% endif %}
+{% if !never.is_empty() %}
+<h2>Never calibrated</h2>
+<div class="panel"><ul class="names">{% for device in never %}<li><a href="/devices/{{ device.code }}">{{ device.details.name }}</a> <span class="note">{{ device.lab }}</span></li>{% endfor %}</ul></div>
+{% endif %}
+</div>
+{% if person.manages_any() %}
+<form id="add" method="post" action="/calibrations" enctype="multipart/form-data" class="panel stack beside" data-effect="effect">
+<h2>Add a calibration</h2>
+<div class="field"><label for="device">Device</label>
+<select id="device" name="device" required{% if self.problem("device").is_some() %} aria-invalid="true" aria-describedby="device-note"{% endif %}>
+<option value="">Choose</option>{% for device in devices %}<option value="{{ device.code }}"{% if device.code.as_str() == typed.device %} selected{% endif %}>{{ device.details.name }}{% if person.administrator %} ({{ device.lab }}){% endif %}</option>{% endfor %}</select>
+{% if let Some(problem) = self.problem("device") %}<div id="device-note" class="note problem">{{ problem }}</div>{% endif %}</div>
+{% include "calibration_fields.html" %}
+<button type="submit" class="main-button">Save calibration</button>
+<p class="note">Earlier calibrations are kept. They still apply to readings from before this day.</p>
+</form>
+{% endif %}
+</div>
+{% endblock %}

@@ -1,5 +1,6 @@
 //! The pages. Every page but sign-in and first setup needs an account, which
 //! the routes below see to in one place.
+mod calibrations;
 mod devices;
 mod history;
 mod label;
@@ -13,7 +14,7 @@ use crate::{
 };
 use askama::Template;
 use axum::{
-    extract::{Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
@@ -52,6 +53,7 @@ pub fn router(config: &Config, app: App, sessions: PostgresStore) -> Router {
         .with_expiry(Expiry::OnInactivity(SIGNED_IN));
     let accounts = AuthManagerLayerBuilder::new(Accounts::new(app.store.clone()), sessions).build();
 
+    let with_file = DefaultBodyLimit::max(calibrations::LARGEST_FORM);
     let signed_in = Router::new()
         .route("/", get(|| async { Redirect::to("/devices") }))
         .route("/devices", get(devices::list).post(devices::register))
@@ -59,6 +61,21 @@ pub fn router(config: &Config, app: App, sessions: PostgresStore) -> Router {
         .route("/devices/{code}", get(devices::show).post(devices::edit))
         .route("/devices/{code}/edit", get(devices::edit_form))
         .route("/devices/{code}/label", get(label::page))
+        .route(
+            "/calibrations",
+            get(calibrations::list)
+                .post(calibrations::add)
+                .layer(with_file),
+        )
+        .route("/calibrations/effect", get(calibrations::effect))
+        .route(
+            "/calibrations/{id}",
+            get(calibrations::show)
+                .post(calibrations::change)
+                .layer(with_file),
+        )
+        .route("/calibrations/{id}/end", post(calibrations::end))
+        .route("/certificates/{id}", get(calibrations::certificate))
         .route("/setup", get(setup::show))
         .route("/labs", post(setup::add_lab))
         .route("/labs/new", get(setup::new_lab))

@@ -25,7 +25,7 @@ fn find<'a>(problems: &'a [FieldError], field: &str) -> Option<&'a str> {
 }
 
 /// Checks the reason for a change, which the history keeps.
-fn reason(why: &mut String, problems: &mut Vec<FieldError>) {
+pub fn reason(why: &mut String, problems: &mut Vec<FieldError>) {
     *why = why.trim().to_owned();
     let message = if why.is_empty() {
         "Say why, for the history."

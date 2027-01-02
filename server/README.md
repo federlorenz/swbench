@@ -8,16 +8,27 @@ This is its first step. So far it has:
 - **Sign-in** with an email and a password.
 - **Devices**: a list of every lab's devices, with a search.
 - **Register a device**: it gets a permanent ID, such as `WB-7K3M-Q2XA`, and a label with a QR code to print. The ID never changes, so a renamed device keeps its label.
+- **Calibrations**: what each device is corrected by, from when and for how long, with the certificate. The page shows which have ended and which end soon.
 - **Setup**: the labs, the people, and what each person is in each lab.
-- **A history** of every device, lab and person: who changed what, when and why.
+- **A history** of every device, calibration, lab and person: who changed what, when and why.
 
 | | Sees | Changes |
 | --- | --- | --- |
 | **Member** of a lab | Every lab's devices, and the people of their own labs | Nothing yet |
-| **Lab manager** | Every lab's devices, and all people | Their labs' devices, and who is in their labs |
+| **Lab manager** | Every lab's devices, and all people | Their labs' devices and calibrations, and who is in their labs |
 | **Administrator** | Everything | Everything |
 
 To let somebody in, open **Setup** and choose **Add a person**. The server sends no mail: it shows you a link, which you send them yourself. With it they choose their own password. It works once, for 7 days.
+
+## How calibrations work
+
+- A corrected reading is the reading **times** a factor, **plus** a number. Most calibrations use only the factor.
+- A new calibration does not change the one before it. Each reading gets the one that was in force on its own day.
+- You say how long a calibration lasts, in days or months, or until the next one. A warning comes 30 days before the end, or in the last quarter of a short one.
+- When one has ended, the device has none for that reading until you add a new one. An older one never comes back.
+- A swapped sensor ends its calibration: open the calibration and choose **End this calibration**.
+- Days are those of the lab that owns the device, by the time zone in **Setup**.
+- Certificates are kept in the database, so a backup holds them too.
 
 ## Try it on your computer
 

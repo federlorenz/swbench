@@ -79,3 +79,34 @@ for (const button of document.querySelectorAll("[data-copy]")) {
     }
   });
 }
+
+// What a calibration would do, which the server works out while it is typed.
+for (const form of document.querySelectorAll("form[data-effect]")) {
+  const place = document.getElementById(form.dataset.effect);
+  const fields = ["factor", "offset", "valid_from", "lasts", "unit"];
+  let waiting, latest = 0;
+  form.addEventListener("input", (event) => {
+    if (!fields.includes(event.target.name)) return;
+    clearTimeout(waiting);
+    waiting = setTimeout(async () => {
+      const turn = ++latest;
+      const typed = new URLSearchParams(fields.map((name) => [name, form.elements[name].value]));
+      try {
+        const response = await fetch("/calibrations/effect?" + typed);
+        const text = await response.text();
+        if (turn === latest && response.ok && !response.redirected) place.textContent = text;
+      } catch {
+        // Without a connection it stays as it was.
+      }
+    }, 250);
+  });
+}
+
+// A file that is too large is refused before it is sent.
+for (const field of document.querySelectorAll('input[type="file"]')) {
+  field.addEventListener("change", () => {
+    const large = field.files[0]?.size > 10 * 1024 * 1024;
+    field.setCustomValidity(large ? "Use a file of at most 10 MB." : "");
+    field.reportValidity();
+  });
+}
