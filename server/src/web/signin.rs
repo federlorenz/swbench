@@ -22,7 +22,7 @@ pub async fn form(State(app): State<App>, session: AuthSession) -> Page {
         return Ok(Redirect::to("/devices").into_response());
     }
     if app.store.is_new().await? {
-        return Ok(Redirect::to("/setup").into_response());
+        return Ok(Redirect::to("/first-setup").into_response());
     }
     page(&SignInPage {
         email: String::new(),
@@ -67,7 +67,7 @@ pub async fn sign_out(session: AuthSession) -> Page {
 }
 
 #[derive(Template)]
-#[template(path = "setup.html")]
+#[template(path = "first_setup.html")]
 struct SetupPage {
     typed: SetupForm,
     problems: Vec<(&'static str, String)>,

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Link for {{ invited.name }}{% endblock %}
+{% block in_devices %}{% endblock %}
+{% block in_setup %} class="here"{% endblock %}
+{% block main %}
+<a href="/setup" class="back">Setup</a>
+<h1>{% if new %}{{ invited.name }} is added{% else %}New link for {{ invited.name }}{% endif %}</h1>
+<section class="panel stack measure">
+<p>{% if invited.id == person.id %}Open this link to choose your new password.{% else %}Send this link to {{ invited.name }} yourself. With it they choose a password and sign in with {{ invited.email }}.{% endif %}</p>
+<div class="field"><label for="link">Link</label>
+<input id="link" class="mono" value="{{ link }}" readonly></div>
+<div class="buttons"><button type="button" class="main-button" data-copy="link">Copy the link</button></div>
+<p>It works once, for 7 days. Anybody who has it can open this account, so send it to them alone. The server cannot show it again.</p>
+{% if only_here %}<p class="problem">This server is not set up for other computers yet, so the link opens only on the computer the server runs on.</p>{% endif %}
+</section>
+{% endblock %}

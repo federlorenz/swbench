@@ -4,13 +4,20 @@ The server keeps the records that the workbench apps share, and serves the pages
 
 This is its first step. So far it has:
 
-- **First setup**: the first administrator and the labs.
+- **First setup**: the first administrator and the labs, once.
 - **Sign-in** with an email and a password.
 - **Devices**: a list of every lab's devices, with a search.
 - **Register a device**: it gets a permanent ID, such as `WB-7K3M-Q2XA`, and a label with a QR code to print. The ID never changes, so a renamed device keeps its label.
-- **A page for each device**, with its history: who changed what, when and why.
+- **Setup**: the labs, the people, and what each person is in each lab.
+- **A history** of every device, lab and person: who changed what, when and why.
 
-Everybody signed in sees every lab's devices. Only administrators, and a lab's managers, change them. There is no page yet for adding people to the labs, so for now the first administrator is the only account.
+| | Sees | Changes |
+| --- | --- | --- |
+| **Member** of a lab | Every lab's devices, and the people of their own labs | Nothing yet |
+| **Lab manager** | Every lab's devices, and all people | Their labs' devices, and who is in their labs |
+| **Administrator** | Everything | Everything |
+
+To let somebody in, open **Setup** and choose **Add a person**. The server sends no mail: it shows you a link, which you send them yourself. With it they choose their own password. It works once, for 7 days.
 
 ## Try it on your computer
 
@@ -72,6 +79,10 @@ docker compose up --detach --build
 ```
 
 ## A forgotten password
+
+An administrator, or a manager of all the person's labs, opens the person in **Setup** and makes a new link, with which they choose a new password.
+
+If the only administrator has forgotten theirs, the server itself can give a new one:
 
 ```sh
 docker compose run --rm server workbench-server new-password someone@example.org

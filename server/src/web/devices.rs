@@ -1,7 +1,7 @@
-use super::{page, page_again, standing, App, AppError, Page};
+use super::{history::Entry, page, page_again, standing, App, AppError, Page};
 use crate::{
     account::Person,
-    store::{Change, Device, Lab, Saved, Store, MOST_ROWS},
+    store::{Device, Lab, Saved, Store, MOST_ROWS},
 };
 use askama::Template;
 use axum::{
@@ -9,7 +9,6 @@ use axum::{
     response::{IntoResponse, Redirect},
     Extension,
 };
-use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use uuid::Uuid;
 use workbench_records::{DeviceCode, DeviceDetails, DeviceKind, FieldError};
@@ -244,52 +243,6 @@ struct DevicePage {
     just_registered: bool,
 }
 
-/// One entry of the history, in words.
-struct Entry {
-    at: DateTime<Utc>,
-    who: String,
-    what: Vec<String>,
-    why: String,
-}
-
-impl Entry {
-    fn of(change: Change) -> Self {
-        let text = |value: Option<&serde_json::Value>| {
-            let text = value.and_then(|value| value.as_str()).unwrap_or_default();
-            if text.is_empty() {
-                "nothing".to_owned()
-            } else {
-                text.to_owned()
-            }
-        };
-        let what = match (&change.before, &change.after) {
-            (None, _) => vec!["Registered".to_owned()],
-            (Some(before), after) => {
-                // In the order of the form, not the order of the database.
-                ["Name", "Type", "Maker", "Model", "Serial number"]
-                    .into_iter()
-                    .map(|field| {
-                        let after = after.as_ref().and_then(|after| after.get(field));
-                        (field, text(before.get(field)), text(after))
-                    })
-                    .filter(|(_, before, after)| before != after)
-                    .map(|(field, before, after)| {
-                        format!("{field} changed from {before} to {after}")
-                    })
-                    .collect()
-            }
-        };
-        Self {
-            at: change.at,
-            who: change
-                .person
-                .unwrap_or_else(|| "The server's keeper".into()),
-            what,
-            why: change.why,
-        }
-    }
-}
-
 pub async fn show(
     State(app): State<App>,
     Extension(person): Extension<Person>,
@@ -297,13 +250,13 @@ pub async fn show(
     Query(arrived): Query<Arrived>,
 ) -> Page {
     let device = find(&app.store, &code).await?;
-    let history = app.store.history(&device.code).await?;
+    let history = app.store.history("device", device.code.as_str()).await?;
     page(&DevicePage {
         standing: standing(&person),
         can_change: person.manages(device.lab_id),
         person,
         device,
-        history: history.into_iter().map(Entry::of).collect(),
+        history: Entry::all(history, "Registered"),
         just_registered: arrived.new.is_some(),
     })
 }

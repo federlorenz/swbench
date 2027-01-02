@@ -33,7 +33,7 @@ wait_for_it
 code=$(docker compose logs server | sed -n 's/.*setup code: //p')
 browse --output /dev/null --data-urlencode "code=$code" --data-urlencode "name=Test" \
   --data-urlencode "email=test@example.org" --data-urlencode "password=$(openssl rand -hex 12)" \
-  --data-urlencode "labs=Lab A" $page/setup
+  --data-urlencode "labs=Lab A" $page/first-setup
 lab=$(browse $page/devices/new | sed -n 's/.*<select id="lab" name="lab"><option value="\([^"]*\)".*/\1/p')
 browse --output /dev/null --data-urlencode "name=Logger 014" --data "kind=logger&maker=&model=&serial=&lab=$lab" \
   $page/devices

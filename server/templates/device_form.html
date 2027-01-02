@@ -27,13 +27,11 @@
 <input id="serial" name="serial" value="{{ typed.serial }}" maxlength="100" autocomplete="off" spellcheck="false"{% call state("serial") %}{% endcall %}>{% call problem_note("serial") %}{% endcall %}</div>
 {% if device.is_none() %}
 <div class="field"><label for="lab">Owned by</label>
-<select id="lab" name="lab">{% for lab in labs %}<option value="{{ lab.id }}"{% if self.is_chosen(lab) %} selected{% endif %}>{{ lab.name }}</option>{% endfor %}</select></div>
+<select id="lab" name="lab">{% for lab in labs %}<option value="{{ lab.id }}"{% if self.is_chosen(lab) %} selected{% endif %}>{{ lab.details.name }}</option>{% endfor %}</select></div>
 {% endif %}
 </div>
 {% if device.is_some() %}
-<div class="field"><label for="why">Reason for the change</label>
-<input id="why" name="why" value="{{ typed.why }}" maxlength="500" autocomplete="off" required aria-describedby="why-note"{% if self.problem("why").is_some() %} aria-invalid="true"{% endif %}>
-{% if let Some(problem) = self.problem("why") %}<div id="why-note" class="note problem">{{ problem }}</div>{% else %}<div id="why-note" class="note">It is kept in the device's history.</div>{% endif %}</div>
+{% include "why.html" %}
 <input type="hidden" name="version" value="{{ typed.version }}">
 <div class="buttons"><button type="submit" class="main-button">Save</button></div>
 {% else %}

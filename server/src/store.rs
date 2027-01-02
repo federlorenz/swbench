@@ -1,12 +1,16 @@
 //! Everything the server asks of its database.
-use crate::account::{LabRole, Person};
+mod people;
+
+pub use people::{Added, Invitation, Lab, Member, Outcome, PersonChange};
+
+use crate::account::Person;
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use sqlx::{postgres::PgPoolOptions, PgConnection, PgPool, Row};
 use std::time::Duration;
 use uuid::Uuid;
-use workbench_records::{DeviceCode, DeviceDetails, DeviceKind, FieldError, Role};
+use workbench_records::{DeviceCode, DeviceDetails, DeviceKind, FieldError};
 
 /// The most devices one list shows.
 pub const MOST_ROWS: i64 = 500;
@@ -14,12 +18,6 @@ pub const MOST_ROWS: i64 = 500;
 #[derive(Debug, Clone)]
 pub struct Store {
     pub pool: PgPool,
-}
-
-#[derive(Debug, Clone)]
-pub struct Lab {
-    pub id: Uuid,
-    pub name: String,
 }
 
 #[derive(Debug, Clone)]
@@ -149,49 +147,19 @@ impl Store {
     }
 
     pub async fn person(&self, id: Uuid) -> Result<Option<Person>> {
-        let row = sqlx::query("SELECT * FROM person WHERE id = $1 AND active")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?;
-        self.with_labs(row).await
+        people::person(&mut *self.pool.acquire().await?, id).await
     }
 
     pub async fn person_by_email(&self, email: &str) -> Result<Option<Person>> {
-        let row = sqlx::query("SELECT * FROM person WHERE lower(email) = lower($1) AND active")
-            .bind(email)
-            .fetch_optional(&self.pool)
-            .await?;
-        self.with_labs(row).await
-    }
-
-    async fn with_labs(&self, row: Option<sqlx::postgres::PgRow>) -> Result<Option<Person>> {
-        let Some(row) = row else { return Ok(None) };
-        let id: Uuid = row.try_get("id")?;
-        let labs = sqlx::query(
-            "SELECT l.id, l.name, lp.role FROM lab_person lp JOIN lab l ON l.id = lp.lab_id \
-             WHERE lp.person_id = $1 ORDER BY lower(l.name)",
-        )
-        .bind(id)
-        .fetch_all(&self.pool)
-        .await?
-        .iter()
-        .map(|row| {
-            let role: String = row.try_get("role")?;
-            Ok(LabRole {
-                lab_id: row.try_get("id")?,
-                lab: row.try_get("name")?,
-                role: Role::from_key(&role).context("unknown role")?,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-        Ok(Some(Person::new(
-            id,
-            row.try_get("name")?,
-            row.try_get("email")?,
-            row.try_get("administrator")?,
-            labs,
-            row.try_get("password_hash")?,
-        )))
+        let id: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM person WHERE lower(email) = lower($1)")
+                .bind(email)
+                .fetch_optional(&self.pool)
+                .await?;
+        match id {
+            Some(id) => self.person(id).await,
+            None => Ok(None),
+        }
     }
 
     /// Gives a person a new password, from a command on the server itself.
@@ -219,20 +187,6 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(())
-    }
-
-    pub async fn labs(&self) -> Result<Vec<Lab>> {
-        sqlx::query("SELECT id, name FROM lab ORDER BY lower(name)")
-            .fetch_all(&self.pool)
-            .await?
-            .iter()
-            .map(|row| {
-                Ok(Lab {
-                    id: row.try_get("id")?,
-                    name: row.try_get("name")?,
-                })
-            })
-            .collect()
     }
 
     /// The devices that fit a search, and how many there are in all. The
@@ -431,14 +385,15 @@ impl Store {
         }
     }
 
-    /// A device's history, the latest change first.
-    pub async fn history(&self, code: &DeviceCode) -> Result<Vec<Change>> {
+    /// A record's history, the latest change first.
+    pub async fn history(&self, kind: &str, id: &str) -> Result<Vec<Change>> {
         sqlx::query(
             "SELECT c.at, p.name AS person, c.why, c.before, c.after \
              FROM change c LEFT JOIN person p ON p.id = c.person_id \
-             WHERE c.record_kind = 'device' AND c.record_id = $1 ORDER BY c.id DESC",
+             WHERE c.record_kind = $1 AND c.record_id = $2 ORDER BY c.id DESC",
         )
-        .bind(code.as_str())
+        .bind(kind)
+        .bind(id)
         .fetch_all(&self.pool)
         .await?
         .iter()

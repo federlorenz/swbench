@@ -27,7 +27,8 @@ pub struct Person {
     pub administrator: bool,
     /// What they are in each of their labs.
     pub labs: Vec<LabRole>,
-    password_hash: String,
+    /// None until they have chosen a password.
+    password_hash: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -53,7 +54,7 @@ impl Person {
         email: String,
         administrator: bool,
         labs: Vec<LabRole>,
-        password_hash: String,
+        password_hash: Option<String>,
     ) -> Self {
         Self {
             id,
@@ -74,7 +75,18 @@ impl Person {
                 .any(|lab| lab.lab_id == lab_id && lab.role.manages_devices())
     }
 
-    /// Whether the person may add devices at all.
+    /// Whether the person may change who another person is and how they sign
+    /// in. A lab manager may, for the people who are in their labs alone:
+    /// otherwise they could take over an account that reaches further than
+    /// their own.
+    pub fn manages_account(&self, other: &Person) -> bool {
+        self.administrator
+            || (!other.administrator
+                && !other.labs.is_empty()
+                && other.labs.iter().all(|lab| self.manages(lab.lab_id)))
+    }
+
+    /// Whether the person manages any lab, and so may add devices and people.
     pub fn manages_any(&self) -> bool {
         self.administrator || self.labs.iter().any(|lab| lab.role.manages_devices())
     }
@@ -89,7 +101,7 @@ impl AuthUser for Person {
 
     /// A new password signs the person out everywhere.
     fn session_auth_hash(&self) -> &[u8] {
-        self.password_hash.as_bytes()
+        self.password_hash.as_deref().unwrap_or_default().as_bytes()
     }
 }
 
@@ -155,7 +167,8 @@ async fn password_fits(password: String, hash: Option<String>) -> anyhow::Result
     .await
 }
 
-/// A random password, for a person who has forgotten theirs.
+/// A random password, for a person who has forgotten theirs. It also serves
+/// as the secret part of a link.
 pub fn random_password() -> anyhow::Result<String> {
     const LETTERS: &[u8; 32] = b"abcdefghjkmnpqrstuvwxyz23456789-";
     let mut random = [0u8; 24];
@@ -250,7 +263,9 @@ impl AuthnBackend for Accounts {
             .person_by_email(&email)
             .await
             .map_err(SignInError::Failed)?;
-        let hash = person.as_ref().map(|person| person.password_hash.clone());
+        let hash = person
+            .as_ref()
+            .and_then(|person| person.password_hash.clone());
         let fits = password_fits(typed.password, hash)
             .await
             .map_err(SignInError::Failed)?;
@@ -316,7 +331,7 @@ mod tests {
             "ada@example.org".into(),
             false,
             vec![],
-            "$argon2id$hash".into(),
+            Some("$argon2id$hash".into()),
         );
         assert!(!format!("{person:?}").contains("argon2"));
     }

@@ -1,7 +1,9 @@
 //! The pages. Every page but sign-in and first setup needs an account, which
 //! the routes below see to in one place.
 mod devices;
+mod history;
 mod label;
+mod setup;
 mod signin;
 
 use crate::{
@@ -11,14 +13,15 @@ use crate::{
 };
 use askama::Template;
 use axum::{
-    extract::{Request, State},
-    http::{header, HeaderValue, Method, StatusCode},
+    extract::{Path, Request, State},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
     Router,
 };
 use axum_login::AuthManagerLayerBuilder;
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tower_sessions::{cookie::SameSite, Expiry, SessionManagerLayer};
 use tower_sessions_sqlx_store::PostgresStore;
@@ -31,6 +34,8 @@ pub struct App {
     pub store: Store,
     /// The code that first setup asks for, while the server has no person.
     pub setup_code: Option<Arc<str>>,
+    /// The address people open, which links start with.
+    pub address: Arc<str>,
 }
 
 /// How long a person stays signed in without opening a page.
@@ -54,6 +59,17 @@ pub fn router(config: &Config, app: App, sessions: PostgresStore) -> Router {
         .route("/devices/{code}", get(devices::show).post(devices::edit))
         .route("/devices/{code}/edit", get(devices::edit_form))
         .route("/devices/{code}/label", get(label::page))
+        .route("/setup", get(setup::show))
+        .route("/labs", post(setup::add_lab))
+        .route("/labs/new", get(setup::new_lab))
+        .route("/labs/{id}", get(setup::lab).post(setup::change_lab))
+        .route("/people", post(setup::add_person))
+        .route("/people/new", get(setup::new_person))
+        .route(
+            "/people/{id}",
+            get(setup::person).post(setup::change_person),
+        )
+        .route("/people/{id}/link", post(setup::new_link))
         .route("/sign-out", post(signin::sign_out))
         .fallback(|| async { AppError::NotFound })
         .route_layer(middleware::from_fn(require_account));
@@ -61,7 +77,11 @@ pub fn router(config: &Config, app: App, sessions: PostgresStore) -> Router {
     Router::new()
         .merge(signed_in)
         .route("/sign-in", get(signin::form).post(signin::sign_in))
-        .route("/setup", get(signin::setup_form).post(signin::set_up))
+        .route("/first-setup", get(signin::setup_form).post(signin::set_up))
+        .route(
+            "/welcome/{secret}",
+            get(setup::welcome).post(setup::choose_password),
+        )
         .layer(accounts)
         // The routes below need no session, so they make none.
         .route("/health", get(health))
@@ -134,7 +154,7 @@ async fn health(State(app): State<App>) -> Result<&'static str, AppError> {
 }
 
 /// The styles, scripts and fonts, which are part of the program itself.
-async fn asset(axum::extract::Path(path): axum::extract::Path<String>) -> Response {
+async fn asset(Path(path): Path<String>, request: HeaderMap) -> Response {
     macro_rules! files {
         ($($name:literal: $kind:literal),* $(,)?) => {
             match path.as_str() {
@@ -155,18 +175,26 @@ async fn asset(axum::extract::Path(path): axum::extract::Path<String>) -> Respon
         "fonts/mono-latin-500.woff2": "font/woff2",
         "fonts/mono-latin-ext-500.woff2": "font/woff2",
     };
-    // An hour: a new version of the server must not leave old styles behind
-    // for long.
-    let keep = if kind == "font/woff2" {
-        "max-age=604800"
+    // The browser asks each time whether its copy is still the right one, so
+    // that after an update no page is shown with the styles of the version
+    // before.
+    let mark = Sha256::digest(bytes)[..8]
+        .iter()
+        .fold(String::new(), |text, byte| format!("{text}{byte:02x}"));
+    let mark = format!("\"{mark}\"");
+    let known = request
+        .get(header::IF_NONE_MATCH)
+        .is_some_and(|sent| sent.as_bytes() == mark.as_bytes());
+    let headers = [
+        (header::CONTENT_TYPE, kind.to_owned()),
+        (header::CACHE_CONTROL, "no-cache".to_owned()),
+        (header::ETAG, mark),
+    ];
+    if known {
+        (StatusCode::NOT_MODIFIED, headers).into_response()
     } else {
-        "max-age=3600"
-    };
-    (
-        [(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, keep)],
-        bytes,
-    )
-        .into_response()
+        (headers, bytes).into_response()
+    }
 }
 
 /// Why a page could not be shown.
