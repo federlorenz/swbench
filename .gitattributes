@@ -3,3 +3,6 @@
 tests/renders/** -text
 tests/fixtures/** -text
 tests/reference/** -text
+# A database remembers each migration by its exact bytes.
+server/migrations/** -text
+server/tests/docker.sh text eol=lf
