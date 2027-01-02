@@ -68,6 +68,7 @@ fn with_server<F: Future<Output = ()>>(address: &str, test: impl FnOnce(Server) 
         let app = App {
             store,
             setup_code: Some(CODE.into()),
+            address: address.into(),
         };
         let router = web::router(&config, app, sessions);
         test(Server {
@@ -162,7 +163,7 @@ impl Server {
         let mut browser = Browser::default();
         let password = random_password().unwrap();
         let form = setup_form(CODE, &password);
-        let answer = self.post(&mut browser, "/setup", &form).await;
+        let answer = self.post(&mut browser, "/first-setup", &form).await;
         assert_eq!(
             (answer.status, answer.to.as_str()),
             (StatusCode::SEE_OTHER, "/devices")
@@ -251,11 +252,18 @@ fn a_new_server_is_set_up_once_with_its_code() {
     with_server(HTTP, |server| async move {
         let mut browser = Browser::default();
         assert_eq!(server.get(&mut browser, "/devices").await.to, "/sign-in");
-        assert_eq!(server.get(&mut browser, "/sign-in").await.to, "/setup");
+        assert_eq!(
+            server.get(&mut browser, "/sign-in").await.to,
+            "/first-setup"
+        );
 
         let password = random_password().unwrap();
         let wrong = server
-            .post(&mut browser, "/setup", &setup_form("a guess", &password))
+            .post(
+                &mut browser,
+                "/first-setup",
+                &setup_form("a guess", &password),
+            )
             .await;
         assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(wrong.text.contains("This is not the code"));
@@ -264,7 +272,7 @@ fn a_new_server_is_set_up_once_with_its_code() {
             "the page shows the password"
         );
         let short = server
-            .post(&mut browser, "/setup", &setup_form(CODE, "short"))
+            .post(&mut browser, "/first-setup", &setup_form(CODE, "short"))
             .await;
         assert!(short.text.contains("Use at least 12 characters."));
 
@@ -278,9 +286,12 @@ fn a_new_server_is_set_up_once_with_its_code() {
         assert_eq!(labs, ["Lab A", "Lab B"]);
 
         // The page is closed now, even with the right code.
-        assert_eq!(server.get(&mut browser, "/setup").await.to, "/sign-in");
+        assert_eq!(
+            server.get(&mut browser, "/first-setup").await.to,
+            "/sign-in"
+        );
         server
-            .post(&mut browser, "/setup", &setup_form(CODE, &password))
+            .post(&mut browser, "/first-setup", &setup_form(CODE, &password))
             .await;
         assert_eq!(server.get(&mut browser, "/devices").await.to, "/sign-in");
         let people: i64 = sqlx::query_scalar("SELECT count(*) FROM person")
@@ -719,5 +730,526 @@ fn what_people_type_is_shown_as_text() {
                 "{path}"
             );
         }
+    });
+}
+
+impl Server {
+    /// Adds a person through the page, and returns their link's path.
+    async fn invite(&self, by: &mut Browser, name: &str, roles: &[(&str, &str)]) -> String {
+        let email = format!("{name}@example.org");
+        let mut form = vec![
+            ("name".to_owned(), name),
+            ("email".to_owned(), email.as_str()),
+        ];
+        for (lab, role) in roles {
+            form.push((format!("role_{}", self.lab(lab).await), role));
+        }
+        let form: Vec<(&str, &str)> = form
+            .iter()
+            .map(|(key, value)| (key.as_str(), *value))
+            .collect();
+        let answer = self.post(by, "/people", &form).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
+        link(&answer.text)
+    }
+
+    /// Opens a link and chooses a password with it.
+    async fn join(&self, link: &str) -> Browser {
+        let mut browser = Browser::default();
+        let password = random_password().unwrap();
+        let answer = self
+            .post(&mut browser, link, &[("password", &password)])
+            .await;
+        assert_eq!(answer.to, "/devices", "{}", answer.text);
+        browser
+    }
+
+    async fn works(&self, link: &str) -> bool {
+        self.get(&mut Browser::default(), link).await.status == StatusCode::OK
+    }
+
+    async fn page_of(&self, email: &str) -> String {
+        let id: Uuid = sqlx::query_scalar("SELECT id FROM person WHERE lower(email) = lower($1)")
+            .bind(email)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+        format!("/people/{id}")
+    }
+
+    async fn signed_in(&self, browser: &mut Browser) -> bool {
+        self.get(browser, "/devices").await.status == StatusCode::OK
+    }
+
+    /// Sends the form of a person's page with these changes to what it holds.
+    async fn change(&self, by: &mut Browser, email: &str, changes: &[(&str, &str)]) -> Answer {
+        let path = self.page_of(email).await;
+        let row: (String, String, bool, bool, i32) = sqlx::query_as(
+            "SELECT name, email, administrator, active, version FROM person WHERE lower(email) = lower($1)",
+        )
+        .bind(email)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        let roles: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT lab_id, role FROM lab_person JOIN person ON id = person_id WHERE lower(email) = lower($1)",
+        )
+        .bind(email)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap();
+        let mut form: std::collections::BTreeMap<String, String> = [
+            ("name", row.0),
+            ("email", row.1),
+            ("version", row.4.to_string()),
+            ("why", "A test".to_owned()),
+        ]
+        .map(|(key, value)| (key.to_owned(), value))
+        .into();
+        form.extend(
+            roles
+                .into_iter()
+                .map(|(lab, role)| (format!("role_{lab}"), role)),
+        );
+        for (key, on) in [("administrator", row.2), ("active", row.3)] {
+            if on {
+                form.insert(key.to_owned(), "yes".to_owned());
+            }
+        }
+        for (key, value) in changes {
+            if *value == "off" {
+                form.remove(*key);
+            } else {
+                form.insert((*key).to_owned(), (*value).to_owned());
+            }
+        }
+        let form: Vec<(&str, &str)> = form
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        self.post(by, &path, &form).await
+    }
+}
+
+fn link(page: &str) -> String {
+    let start = page.find("/welcome/").expect("the page shows a link");
+    page[start..].split('"').next().unwrap().to_owned()
+}
+
+#[test]
+fn a_person_joins_with_a_link_that_works_once() {
+    with_server(HTTP, |server| async move {
+        let mut admin = server.set_up().await;
+        let invitation = server
+            .invite(&mut admin, "bob", &[("Lab A", "member")])
+            .await;
+        let setup = server.get(&mut admin, "/setup").await.text;
+        assert!(setup.contains("Invited") && setup.contains("Member, Lab A"));
+
+        // The database holds no copy of the link.
+        let secret = invitation.strip_prefix("/welcome/").unwrap();
+        let kept: String = sqlx::query_scalar("SELECT sign_in_link::text FROM sign_in_link")
+            .fetch_one(&server.pool)
+            .await
+            .unwrap();
+        assert!(!kept.contains(secret));
+
+        // Looking at it, as a messaging app does for a preview, uses nothing up.
+        assert!(server.works(&invitation).await && server.works(&invitation).await);
+        let short = server
+            .post(
+                &mut Browser::default(),
+                &invitation,
+                &[("password", "short")],
+            )
+            .await;
+        assert!(short.text.contains("Use at least 12 characters."));
+        let mut bob = server.join(&invitation).await;
+        assert!(server.signed_in(&mut bob).await);
+        assert!(!server.works(&invitation).await);
+        let again = server
+            .post(
+                &mut Browser::default(),
+                &invitation,
+                &[("password", "another password")],
+            )
+            .await;
+        assert!(again.text.contains("This link no longer works"));
+
+        // A newer link replaces the one before it, and its password the old one.
+        let path = format!("{}/link", server.page_of("bob@example.org").await);
+        let first = link(&server.post(&mut admin, &path, &[]).await.text);
+        let second = link(&server.post(&mut admin, &path, &[]).await.text);
+        assert!(!server.works(&first).await && server.works(&second).await);
+        assert!(server.signed_in(&mut bob).await);
+        // It is opened in the browser of somebody else, who is signed out.
+        let password = random_password().unwrap();
+        server
+            .post(&mut admin, &second, &[("password", &password)])
+            .await;
+        assert!(server
+            .get(&mut admin, "/devices")
+            .await
+            .text
+            .contains("<div>bob</div>"));
+        assert!(!server.signed_in(&mut bob).await);
+
+        let mut admin = server
+            .person("boss@example.org", "Lab A", "lab_manager")
+            .await;
+        let late = server
+            .invite(&mut admin, "carol", &[("Lab A", "member")])
+            .await;
+        sqlx::query("UPDATE sign_in_link SET expires_at = now() - interval '1 second'")
+            .execute(&server.pool)
+            .await
+            .unwrap();
+        assert!(!server.works(&late).await);
+        assert!(server
+            .get(&mut admin, "/setup")
+            .await
+            .text
+            .contains("Needs a new link"));
+    });
+}
+
+#[test]
+fn a_known_email_gets_no_second_account() {
+    with_server(HTTP, |server| async move {
+        let mut admin = server.set_up().await;
+        server
+            .invite(&mut admin, "bob", &[("Lab A", "member")])
+            .await;
+        let role = format!("role_{}", server.lab("Lab B").await);
+        let form = [
+            ("name", "Robert"),
+            ("email", "BOB@example.org"),
+            (role.as_str(), "member"),
+        ];
+        let answer = server.post(&mut admin, "/people", &form).await;
+        assert!(answer.text.contains("bob already has an account"));
+        assert!(answer
+            .text
+            .contains(&server.page_of("bob@example.org").await));
+        let none = server
+            .post(
+                &mut admin,
+                "/people",
+                &[("name", "Eve"), ("email", "eve@example.org")],
+            )
+            .await;
+        assert!(none.text.contains("Choose a role in at least one lab."));
+        let taken = server
+            .change(
+                &mut admin,
+                "bob@example.org",
+                &[("email", "ada@example.org")],
+            )
+            .await;
+        assert!(taken.text.contains("Another person has this email."));
+    });
+}
+
+#[test]
+fn a_lab_manager_reaches_no_further_than_their_labs() {
+    with_server(HTTP, |server| async move {
+        let mut admin = server.set_up().await;
+        let mut manager = server
+            .person("manager@example.org", "Lab A", "lab_manager")
+            .await;
+        let mut member = server.person("member@example.org", "Lab A", "member").await;
+        server.person("other@example.org", "Lab B", "member").await;
+        let (a, b) = (server.lab("Lab A").await, server.lab("Lab B").await);
+        let (role_a, role_b) = (format!("role_{a}"), format!("role_{b}"));
+        let roles = || async {
+            let found: Vec<(String, String, String)> = sqlx::query_as(
+                "SELECT p.email, l.name, lp.role FROM lab_person lp JOIN person p ON p.id = person_id \
+                 JOIN lab l ON l.id = lab_id ORDER BY 1, 2",
+            )
+            .fetch_all(&server.pool)
+            .await
+            .unwrap();
+            found
+        };
+
+        // What a form adds to the fields it was given counts for nothing.
+        let form = [
+            ("name", "Eve"),
+            ("email", "eve@example.org"),
+            ("administrator", "yes"),
+            (role_b.as_str(), "member"),
+        ];
+        let before = roles().await;
+        let none = server.post(&mut manager, "/people", &form).await;
+        assert!(none.text.contains("Choose a role in at least one lab."));
+        assert_eq!(roles().await, before);
+        let answer = server
+            .change(
+                &mut manager,
+                "member@example.org",
+                &[("administrator", "yes"), (&role_b, "lab_manager")],
+            )
+            .await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER);
+        assert_eq!(roles().await, before);
+        let administrators: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM person WHERE administrator")
+                .fetch_one(&server.pool)
+                .await
+                .unwrap();
+        assert_eq!(administrators, 1);
+
+        // Nobody opens an account that reaches further than their own.
+        let path = |email: &'static str| {
+            let server = &server;
+            async move { format!("{}/link", server.page_of(email).await) }
+        };
+        for email in ["ada@example.org", "other@example.org"] {
+            let answer = server.post(&mut manager, &path(email).await, &[]).await;
+            assert_eq!(answer.status, StatusCode::FORBIDDEN, "{email}");
+        }
+        let own = server
+            .post(&mut manager, &path("member@example.org").await, &[])
+            .await;
+        assert_eq!(own.status, StatusCode::OK);
+
+        // They can take a person of another lab into theirs, and that is all.
+        let changes = [
+            ("email", "mine@example.org"),
+            (role_a.as_str(), "member"),
+            ("active", "off"),
+        ];
+        let answer = server
+            .change(&mut manager, "other@example.org", &changes)
+            .await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.text);
+        let other = (
+            "other@example.org".to_owned(),
+            "Lab A".to_owned(),
+            "member".to_owned(),
+        );
+        assert!(roles().await.contains(&other));
+        let active: bool =
+            sqlx::query_scalar("SELECT active FROM person WHERE email = 'other@example.org'")
+                .fetch_one(&server.pool)
+                .await
+                .unwrap();
+        assert!(active);
+        let answer = server
+            .post(&mut manager, &path("other@example.org").await, &[])
+            .await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN);
+
+        // A member changes nobody, and a manager no lab.
+        let person = server.page_of("manager@example.org").await;
+        for path in ["/people/new", &person, "/labs/new"] {
+            assert_eq!(
+                server.get(&mut member, path).await.status,
+                StatusCode::FORBIDDEN,
+                "{path}"
+            );
+        }
+        for path in ["/people", &person, &format!("{person}/link"), "/labs"] {
+            let form = [
+                ("name", "x"),
+                ("email", "x@example.org"),
+                ("country", ""),
+                ("time_zone", ""),
+            ];
+            assert_eq!(
+                server.post(&mut member, path, &form).await.status,
+                StatusCode::FORBIDDEN,
+                "{path}"
+            );
+        }
+        let lab = [
+            ("name", "Mine"),
+            ("country", ""),
+            ("time_zone", ""),
+            ("why", "x"),
+        ];
+        for path in ["/labs", &format!("/labs/{a}")] {
+            assert_eq!(
+                server.post(&mut manager, path, &lab).await.status,
+                StatusCode::FORBIDDEN
+            );
+        }
+        let setup = server.get(&mut member, "/setup").await.text;
+        assert!(setup.contains("manager@example.org") && setup.contains(">Ada"));
+        assert!(!setup.contains("Add a person") && !setup.contains("href=\"/people"));
+        server.signed_in(&mut admin).await;
+    });
+}
+
+#[test]
+fn an_open_link_does_not_grow_with_its_account() {
+    with_server(HTTP, |server| async move {
+        let mut admin = server.set_up().await;
+        let mut manager = server
+            .person("manager@example.org", "Lab A", "lab_manager")
+            .await;
+        let role_b = format!("role_{}", server.lab("Lab B").await);
+
+        // The manager has seen this link. It must not open what the
+        // administrator adds to the account.
+        let seen = server
+            .invite(&mut manager, "bob", &[("Lab A", "member")])
+            .await;
+        let answer = server
+            .change(&mut admin, "bob@example.org", &[(&role_b, "lab_manager")])
+            .await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER);
+        assert!(!server.works(&seen).await);
+
+        // Nor do links outlast the manager who made them.
+        let seen = server
+            .invite(&mut manager, "carol", &[("Lab A", "member")])
+            .await;
+        server
+            .change(&mut admin, "manager@example.org", &[("active", "off")])
+            .await;
+        assert!(!server.works(&seen).await);
+        assert!(!server.signed_in(&mut manager).await);
+
+        // Switching a person off closes their link too.
+        let open = server
+            .invite(&mut admin, "dan", &[("Lab A", "member")])
+            .await;
+        server
+            .change(&mut admin, "dan@example.org", &[("active", "off")])
+            .await;
+        assert!(!server.works(&open).await);
+        let page = server
+            .get(&mut admin, &server.page_of("dan@example.org").await)
+            .await
+            .text;
+        assert!(
+            page.contains("Can sign in changed from yes to no") && page.contains("Reason: A test")
+        );
+    });
+}
+
+#[test]
+fn an_administrator_always_remains() {
+    with_server(HTTP, |server| async move {
+        let mut ada = server.set_up().await;
+        for change in ["administrator", "active"] {
+            let answer = server
+                .change(&mut ada, "ada@example.org", &[(change, "off")])
+                .await;
+            assert_eq!(answer.status, StatusCode::SEE_OTHER);
+        }
+        assert!(server
+            .get(&mut ada, "/setup")
+            .await
+            .text
+            .contains("Add a lab"));
+
+        // Two who take the role from each other at once cannot both succeed.
+        let mut bob = server.person("bob@example.org", "Lab A", "member").await;
+        server
+            .change(&mut ada, "bob@example.org", &[("administrator", "yes")])
+            .await;
+        tokio::join!(
+            server.change(&mut ada, "bob@example.org", &[("administrator", "off")]),
+            server.change(
+                &mut bob,
+                "ada@example.org",
+                &[("administrator", "off"), ("active", "off")]
+            ),
+        );
+        let left: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM person WHERE administrator AND active")
+                .fetch_one(&server.pool)
+                .await
+                .unwrap();
+        assert_eq!(left, 1);
+    });
+}
+
+#[test]
+fn labs_are_added_and_changed() {
+    with_server(HTTP, |server| async move {
+        let mut admin = server.set_up().await;
+        let form =
+            |name: &'static str, zone: &'static str, version: &'static str, why: &'static str| {
+                [
+                    ("name", name),
+                    ("country", "Kenya"),
+                    ("time_zone", zone),
+                    ("version", version),
+                    ("why", why),
+                ]
+            };
+        let wrong = server
+            .post(&mut admin, "/labs", &form("Lab C", "Nairobi", "0", ""))
+            .await;
+        assert!(wrong.text.contains("Choose a time zone from the list"));
+        let taken = server
+            .post(&mut admin, "/labs", &form("LAB A", "", "0", ""))
+            .await;
+        assert!(taken.text.contains("Another lab has this name."));
+        let added = server
+            .post(
+                &mut admin,
+                "/labs",
+                &form("Lab C", "Africa/Nairobi", "0", ""),
+            )
+            .await;
+        assert_eq!(added.to, "/setup");
+        let path = format!("/labs/{}", server.lab("Lab C").await);
+        let no_reason = server
+            .post(&mut admin, &path, &form("Air lab", "", "1", ""))
+            .await;
+        assert!(no_reason.text.contains("Say why"));
+        server
+            .post(
+                &mut admin,
+                &path,
+                &form("Air lab", "", "1", "Its real name"),
+            )
+            .await;
+        let late = server
+            .post(&mut admin, &path, &form("Lab D", "", "1", "Late"))
+            .await;
+        assert!(late.text.contains("Somebody else changed this lab"));
+        let page = server.get(&mut admin, &path).await.text;
+        for text in [
+            "Name changed from Lab C to Air lab",
+            "Time zone changed from Africa/Nairobi to nothing",
+            "Reason: Its real name",
+        ] {
+            assert!(page.contains(text), "the history has no: {text}");
+        }
+        assert!(server
+            .get(&mut admin, "/devices/new")
+            .await
+            .text
+            .contains("Air lab"));
+    });
+}
+
+#[test]
+fn a_browser_asks_whether_its_copy_of_the_styles_is_current() {
+    with_server(HTTP, |server| async move {
+        let ask = |mark: Option<String>| {
+            let mut request = Request::get("/static/app.css");
+            if let Some(mark) = mark {
+                request = request.header(header::IF_NONE_MATCH, mark);
+            }
+            server
+                .router
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+        };
+        let first = ask(None).await.unwrap();
+        assert_eq!(first.headers()[header::CACHE_CONTROL], "no-cache");
+        let mark = first.headers()[header::ETAG].to_str().unwrap().to_owned();
+        assert_eq!(
+            ask(Some(mark)).await.unwrap().status(),
+            StatusCode::NOT_MODIFIED
+        );
+        let older = ask(Some("\"older\"".to_owned())).await.unwrap();
+        assert_eq!(older.status(), StatusCode::OK);
     });
 }

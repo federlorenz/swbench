@@ -3,7 +3,8 @@
 <div class="frame">
 <nav class="menu" aria-label="Main">
 <div class="brand">LWBench</div>
-<a href="/devices" class="here">Devices</a>
+<a href="/devices"{% block in_devices %} class="here"{% endblock %}>Devices</a>
+<a href="/setup"{% block in_setup %}{% endblock %}>Setup</a>
 <div class="who">
 <div>{{ person.name }}</div>
 <div>{{ standing }}</div>

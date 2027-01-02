@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// The longest text a device's details may hold in one field.
+/// The longest text that one field of a record may hold.
 const LONGEST: usize = 100;
 
 /// What a device is.
@@ -68,6 +68,23 @@ pub struct FieldError {
     pub message: String,
 }
 
+/// A text with the spaces at its ends, and doubled spaces, taken out.
+pub(crate) fn tidy_text(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The fields whose text is too long.
+pub(crate) fn too_long<const N: usize>(fields: [(&'static str, &String); N]) -> Vec<FieldError> {
+    fields
+        .into_iter()
+        .filter(|(_, text)| text.chars().count() > LONGEST)
+        .map(|(field, _)| FieldError {
+            field,
+            message: format!("Use at most {LONGEST} characters."),
+        })
+        .collect()
+}
+
 impl DeviceDetails {
     /// The details with spaces at their ends, and doubled spaces, taken out.
     pub fn tidy(mut self) -> Self {
@@ -77,7 +94,7 @@ impl DeviceDetails {
             &mut self.model,
             &mut self.serial,
         ] {
-            *text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            *text = tidy_text(text);
         }
         self
     }
@@ -92,19 +109,12 @@ impl DeviceDetails {
                 message: "Enter a name for the label.".into(),
             });
         }
-        for (field, text) in [
+        problems.extend(too_long([
             ("name", &self.name),
             ("maker", &self.maker),
             ("model", &self.model),
             ("serial", &self.serial),
-        ] {
-            if text.chars().count() > LONGEST {
-                problems.push(FieldError {
-                    field,
-                    message: format!("Use at most {LONGEST} characters."),
-                });
-            }
-        }
+        ]));
         problems
     }
 }

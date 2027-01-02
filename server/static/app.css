@@ -58,8 +58,23 @@ main.alone{max-width:520px;margin:0 auto;padding-top:64px}
 .done{padding:14px 16px;border-radius:8px;background:var(--tint);color:var(--tint-ink)}
 .done strong{font-weight:600}
 
+.part{flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:12px}
+.part .top{min-height:44px}
+.measure{max-width:640px}
+.spread{gap:36px 28px}
+.chip{display:inline-block;margin-left:6px;padding:0 10px;border-radius:99px;background:#E9EDEB;color:#33413B;font-size:13px;font-weight:500;line-height:22px;white-space:nowrap}
+.chip.warm{background:#FBE3CF;color:#8A3B00}
+fieldset{min-width:0;margin:0;padding:0;border:0;display:flex;flex-direction:column;gap:12px}
+legend{padding:0 0 12px;font-weight:600}
+.checks{display:flex;flex-direction:column;gap:12px}
+.check{display:flex;gap:10px;align-items:flex-start;min-height:44px;font-weight:500;cursor:pointer}
+.check input{flex:none;width:20px;height:20px;margin:1px 0 0;accent-color:var(--accent)}
+.check .note{display:block;font-weight:400}
+
 .table{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
 table{width:100%;min-width:720px;border-collapse:collapse}
+table.small{min-width:300px}
+.whole{white-space:nowrap}
 th,td{padding:13px 16px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 thead th{font-weight:500;font-size:13px;color:var(--soft);background:#FAFBFB;white-space:nowrap}
 tbody th{font-weight:600}

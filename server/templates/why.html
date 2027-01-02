@@ -1,0 +1,3 @@
+<div class="field"><label for="why">Reason for the change</label>
+<input id="why" name="why" value="{{ typed.why }}" maxlength="500" autocomplete="off" required aria-describedby="why-note"{% if self.problem("why").is_some() %} aria-invalid="true"{% endif %}>
+{% if let Some(problem) = self.problem("why") %}<div id="why-note" class="note problem">{{ problem }}</div>{% else %}<div id="why-note" class="note">It is kept in the history.</div>{% endif %}</div>

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}{% if let Some(member) = member %}{{ member.person.name }}{% else %}Add a person{% endif %}{% endblock %}
+{% block in_devices %}{% endblock %}
+{% block in_setup %} class="here"{% endblock %}
+{% block main %}
+<a href="/setup" class="back">Setup</a>
+{% if saved %}<p class="done" role="status"><strong>Saved.</strong></p>{% endif %}
+<h1>{% if let Some(member) = member %}{{ member.person.name }}{% else %}Add a person{% endif %}</h1>
+<div class="columns">
+<form method="post" action="/people{% if let Some(member) = member %}/{{ member.person.id }}{% endif %}" class="panel stack wide">
+{% if outdated %}{% if let Some(member) = member %}<p class="problem" role="alert">Somebody else changed this person after you opened the form, so nothing was saved. <a href="/people/{{ member.person.id }}">Open the form again</a> to see what it holds now.</p>{% endif %}{% endif %}
+{% if let Some(known) = known %}<p class="problem" role="alert">{{ known.name }} already has an account with this email. <a href="/people/{{ known.id }}">Open it</a> to choose their roles.</p>{% endif %}
+{% if self.whole_account() %}
+<div class="grid">
+<div class="field"><label for="name">Name</label>
+<input id="name" name="name" value="{{ typed.name }}" maxlength="100" autocomplete="off" required{% if let Some(problem) = self.problem("name") %} aria-invalid="true" aria-describedby="name-note">
+<div id="name-note" class="note problem">{{ problem }}</div>{% else %}>{% endif %}</div>
+<div class="field"><label for="email">Email</label>
+<input id="email" name="email" type="email" value="{{ typed.email }}" maxlength="100" autocomplete="off" required aria-describedby="email-note"{% if self.problem("email").is_some() %} aria-invalid="true"{% endif %}>
+{% if let Some(problem) = self.problem("email") %}<div id="email-note" class="note problem">{{ problem }}</div>{% else %}<div id="email-note" class="note">They sign in with it. The server sends no mail.</div>{% endif %}</div>
+</div>
+{% else %}
+<p>{{ typed.email }}</p>
+<p class="note">You can choose this person's role in the labs you manage. Only an administrator can change the rest of their account.</p>
+{% endif %}
+<fieldset{% if self.problem("roles").is_some() %} aria-describedby="roles-note"{% endif %}>
+<legend>Role in each lab</legend>
+<div class="grid">
+{% for (lab, role) in labs %}
+<div class="field"><label for="role_{{ lab.id }}">{{ lab.details.name }}</label>
+<select id="role_{{ lab.id }}" name="role_{{ lab.id }}"><option value="">Not in this lab</option>{% for choice in self.roles() %}<option value="{{ choice.key() }}"{% if self.is_role(role, choice) %} selected{% endif %}>{{ choice.label() }}</option>{% endfor %}</select></div>
+{% endfor %}
+</div>
+{% for other in others %}<p>{{ other.role.label() }}, {{ other.lab }}</p>{% endfor %}
+{% if let Some(problem) = self.problem("roles") %}<p id="roles-note" class="note problem">{{ problem }}</p>{% else %}<p class="note">Everybody sees every lab's devices. A lab manager also changes the lab's devices, and adds its people.</p>{% endif %}
+</fieldset>
+{% if self.whole_account() && !self.is_self() %}
+{% if person.administrator || member.is_some() %}
+<div class="checks">
+{% if person.administrator %}<label class="check"><input type="checkbox" name="administrator" value="yes"{% if typed.administrator %} checked{% endif %}><span>Administrator<span class="note">Can change everything in every lab.</span></span></label>{% endif %}
+{% if member.is_some() %}<label class="check"><input type="checkbox" name="active" value="yes"{% if typed.active %} checked{% endif %}><span>Can sign in<span class="note">Switch this off when somebody leaves. Their name stays in the history.</span></span></label>{% endif %}
+</div>
+{% endif %}
+{% endif %}
+{% if member.is_some() %}
+{% include "why.html" %}
+<input type="hidden" name="version" value="{{ typed.version }}">
+<div class="buttons"><button type="submit" class="main-button">Save</button></div>
+{% else %}
+<div class="buttons"><button type="submit" class="main-button">Add and get their link</button></div>
+{% endif %}
+</form>
+{% if let Some(member) = member %}
+<div class="narrow stack">
+{% if self.whole_account() && member.active %}
+<section class="panel stack">
+<h2>Sign-in link</h2>
+{% if let Some(until) = member.link_until %}
+<p>{% if member.joined %}A link for a new password is open{% else %}Invited, and has not signed in yet. The link works{% endif %} until <time datetime="{{ until.to_rfc3339() }}">{{ until.format("%-d %B %Y, %H:%M UTC") }}</time>.</p>
+{% else if member.joined %}
+<p>If {% if self.is_self() %}you want a new password{% else %}they forget their password{% endif %}, make a link to choose a new one.</p>
+{% else %}
+<p>They have not chosen a password, and have no link that works.</p>
+{% endif %}
+<form method="post" action="/people/{{ member.person.id }}/link"><button type="submit" class="button">Make a new link</button></form>
+{% if member.link_until.is_some() %}<p class="note">The link before it stops working.</p>{% endif %}
+</section>
+{% endif %}
+<section class="panel stack">
+<h2>History</h2>
+{% include "history.html" %}
+</section>
+</div>
+{% endif %}
+</div>
+{% endblock %}

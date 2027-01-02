@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{% if lab.is_some() %}Lab{% else %}Add a lab{% endif %}{% endblock %}
+{% block in_devices %}{% endblock %}
+{% block in_setup %} class="here"{% endblock %}
+{% block main %}
+<a href="/setup" class="back">Setup</a>
+<h1>{% if let Some(lab) = lab %}{{ lab.details.name }}{% else %}Add a lab{% endif %}</h1>
+<div class="columns">
+<form method="post" action="/labs{% if let Some(lab) = lab %}/{{ lab.id }}{% endif %}" class="panel stack wide">
+{% if outdated %}{% if let Some(lab) = lab %}<p class="problem" role="alert">Somebody else changed this lab after you opened the form, so nothing was saved. <a href="/labs/{{ lab.id }}">Open the form again</a> to see what it holds now.</p>{% endif %}{% endif %}
+<div class="grid">
+<div class="field"><label for="name">Name</label>
+<input id="name" name="name" value="{{ typed.name }}" maxlength="100" autocomplete="off" required{% if let Some(problem) = self.problem("name") %} aria-invalid="true" aria-describedby="name-note">
+<div id="name-note" class="note problem">{{ problem }}</div>{% else %}>{% endif %}</div>
+<div class="field"><label for="country">Country</label>
+<input id="country" name="country" value="{{ typed.country }}" maxlength="100" autocomplete="off"{% if let Some(problem) = self.problem("country") %} aria-invalid="true" aria-describedby="country-note">
+<div id="country-note" class="note problem">{{ problem }}</div>{% else %}>{% endif %}</div>
+<div class="field"><label for="time_zone">Time zone</label>
+<input id="time_zone" name="time_zone" value="{{ typed.time_zone }}" list="zones" autocomplete="off" spellcheck="false" aria-describedby="time_zone-note"{% if self.problem("time_zone").is_some() %} aria-invalid="true"{% endif %}>
+<datalist id="zones">{% for zone in self.zones() %}<option value="{{ zone }}">{% endfor %}</datalist>
+{% if let Some(problem) = self.problem("time_zone") %}<div id="time_zone-note" class="note problem">{{ problem }}</div>{% else %}<div id="time_zone-note" class="note">Type a city to find it, such as Nairobi.</div>{% endif %}</div>
+</div>
+{% if lab.is_some() %}
+{% include "why.html" %}
+<input type="hidden" name="version" value="{{ typed.version }}">
+{% endif %}
+<div class="buttons"><button type="submit" class="main-button">Save</button></div>
+</form>
+{% if lab.is_some() %}
+<section class="panel stack narrow">
+<h2>History</h2>
+{% include "history.html" %}
+</section>
+{% endif %}
+</div>
+{% endblock %}

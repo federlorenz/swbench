@@ -1,0 +1,24 @@
+{% extends "plain.html" %}
+{% block title %}Choose a password{% endblock %}
+{% block body %}
+<main class="alone">
+<div class="brand">LWBench</div>
+{% if let Some(invited) = invited %}
+<form method="post" action="/welcome/{{ secret }}" class="panel stack">
+<h1>Choose a password</h1>
+<p>For {{ invited.name }}. You sign in with {{ invited.email }}.</p>
+<input type="hidden" name="email" value="{{ invited.email }}" autocomplete="username">
+<div class="field"><label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="new-password" required autofocus aria-describedby="password-note"{% if problem.is_some() %} aria-invalid="true"{% endif %}>
+{% if let Some(problem) = problem %}<div id="password-note" class="note problem">{{ problem }}</div>{% else %}<div id="password-note" class="note">At least {{ shortest }} characters.</div>{% endif %}</div>
+<button type="submit" class="main-button">Save and sign in</button>
+</form>
+{% else %}
+<section class="panel stack">
+<h1>This link no longer works</h1>
+<p>It was used already, it is older than 7 days, or a newer one took its place. Ask the person who sent it for a new one.</p>
+<p><a href="/sign-in">Sign in</a></p>
+</section>
+{% endif %}
+</main>
+{% endblock %}

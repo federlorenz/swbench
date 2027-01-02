@@ -13,15 +13,7 @@
 <div class="columns">
 <section class="panel stack wide">
 <h2>History</h2>
-<ol class="history">
-{% for entry in history %}
-<li>
-<div class="note"><time datetime="{{ entry.at.to_rfc3339() }}">{{ entry.at.format("%-d %B %Y, %H:%M UTC") }}</time>, {{ entry.who }}</div>
-{% for line in entry.what %}<div>{{ line }}</div>{% endfor %}
-{% if !entry.why.is_empty() %}<div class="note">Reason: {{ entry.why }}</div>{% endif %}
-</li>
-{% endfor %}
-</ol>
+{% include "history.html" %}
 </section>
 <section class="panel stack narrow">
 <h2>Details</h2>

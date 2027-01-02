@@ -59,14 +59,22 @@ async fn serve() -> Result<()> {
     let setup_code = if store.is_new().await? {
         let code = random_password()?;
         tracing::info!(
-            "This server is new. Open {}/setup and enter this setup code: {code}",
+            "This server is new. Open {}/first-setup and enter this setup code: {code}",
             config.address.trim_end_matches('/')
         );
         Some(code.into())
     } else {
         None
     };
-    let app = web::router(&config, App { store, setup_code }, sessions);
+    let app = web::router(
+        &config,
+        App {
+            store,
+            setup_code,
+            address: config.address.as_str().into(),
+        },
+        sessions,
+    );
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
         .with_context(|| format!("could not listen on {}", config.listen))?;

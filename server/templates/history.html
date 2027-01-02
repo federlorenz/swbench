@@ -1,0 +1,9 @@
+<ol class="history">
+{% for entry in history %}
+<li>
+<div class="note"><time datetime="{{ entry.at.to_rfc3339() }}">{{ entry.at.format("%-d %B %Y, %H:%M UTC") }}</time>, {{ entry.who }}</div>
+{% for line in entry.what %}<div>{{ line }}</div>{% endfor %}
+{% if !entry.why.is_empty() %}<div class="note">Reason: {{ entry.why }}</div>{% endif %}
+</li>
+{% endfor %}
+</ol>

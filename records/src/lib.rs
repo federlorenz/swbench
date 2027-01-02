@@ -3,8 +3,10 @@
 //! web page or a window.
 mod code;
 mod device;
+mod lab;
 mod role;
 
 pub use code::{CodeError, DeviceCode};
 pub use device::{DeviceDetails, DeviceKind, FieldError};
+pub use lab::{LabDetails, PersonDetails};
 pub use role::Role;

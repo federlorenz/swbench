@@ -64,3 +64,18 @@ if (document.querySelector("[data-print]")) {
   history.replaceState(null, "", location.pathname);
   document.fonts.ready.then(() => print());
 }
+
+for (const button of document.querySelectorAll("[data-copy]")) {
+  const field = document.getElementById(button.dataset.copy);
+  button.addEventListener("click", async () => {
+    field.select();
+    try {
+      await navigator.clipboard.writeText(field.value);
+      button.textContent = "Copied";
+    } catch {
+      // A plain http address may not use the clipboard. The link is selected,
+      // ready for Ctrl+C.
+      button.textContent = "Press Ctrl+C to copy";
+    }
+  });
+}

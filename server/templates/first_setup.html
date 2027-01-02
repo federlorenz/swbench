@@ -1,0 +1,29 @@
+{% extends "plain.html" %}
+{% block title %}First setup{% endblock %}
+{% macro note(field, help) %}{% if let Some(problem) = self.problem(field) %}<div id="{{ field }}-note" class="note problem">{{ problem }}</div>{% else %}<div id="{{ field }}-note" class="note">{{ help }}</div>{% endif %}{% endmacro %}
+{% macro state(field) %} aria-describedby="{{ field }}-note"{% if self.problem(field).is_some() %} aria-invalid="true"{% endif %}{% endmacro %}
+{% block body %}
+<main class="alone">
+<div class="brand">LWBench</div>
+<form method="post" action="/first-setup" class="panel stack">
+<h1>Set up this server</h1>
+<p>You become the first administrator. This page closes once you have saved it.</p>
+<div class="field"><label for="code">Setup code</label>
+<input id="code" name="code" class="mono" value="{{ typed.code }}" autocomplete="off" spellcheck="false" required{% call state("code") %}{% endcall %}>
+{% call note("code", "The server wrote it in its log when it started.") %}{% endcall %}</div>
+<div class="field"><label for="name">Your name</label>
+<input id="name" name="name" value="{{ typed.name }}" autocomplete="name" required{% call state("name") %}{% endcall %}>
+{% call note("name", "") %}{% endcall %}</div>
+<div class="field"><label for="email">Your email</label>
+<input id="email" name="email" type="email" value="{{ typed.email }}" autocomplete="username" required{% call state("email") %}{% endcall %}>
+{% call note("email", "You sign in with it. The server sends no mail.") %}{% endcall %}</div>
+<div class="field"><label for="password">Choose a password</label>
+<input id="password" name="password" type="password" autocomplete="new-password" required{% call state("password") %}{% endcall %}>
+{% if let Some(problem) = self.problem("password") %}<div id="password-note" class="note problem">{{ problem }}</div>{% else %}<div id="password-note" class="note">At least {{ shortest }} characters.</div>{% endif %}</div>
+<div class="field"><label for="labs">Labs</label>
+<textarea id="labs" name="labs" rows="4" required{% call state("labs") %}{% endcall %}>{{ typed.labs }}</textarea>
+{% call note("labs", "One on each line.") %}{% endcall %}</div>
+<button type="submit" class="main-button">Save and sign in</button>
+</form>
+</main>
+{% endblock %}
